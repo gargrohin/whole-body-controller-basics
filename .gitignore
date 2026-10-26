@@ -1,0 +1,8 @@
+# upstream clones (their own git repos), recreated by setup/install.sh
+mjlab/
+galaxea_urdf/
+
+outputs/
+*.log
+__pycache__/
+scratch/
