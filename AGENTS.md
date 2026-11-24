@@ -9,22 +9,21 @@ design follows Dyna Robotics' Taku RL whole-body controller (the "X Post", confi
 the user on 2026-10-26).
 
 ## Working agreement
-- Every action needs the user's approval: propose one step at a time and wait for an OK
-  before writing code, committing, downloading, installing, or using a GPU. Reading files
-  to prepare a proposal is fine.
-- The user is new to robotics RL and wants to understand everything: what, why, and the
-  theory. Explain jargon in plain language.
-- The agent writes most of the code and explains it.
+- 2026-11-24: the user made this agent the main agent for the task. **Theory first:** no implementation and
+  no GPU work until the user says the theory lessons are done.
+- Teaching follows `/mnt/efs/rohingarg/cri/HOW_TO_TEACH_ME.md`: all theory goes in `docs/THEORY.md`, one lesson at
+  a time; follow-ups edit that doc (chat gets a 2–5 line note of what changed). Lesson code in `docs/lessons/`
+  (CPU only). The user knows RL and PPO; not robotics or simulation.
 - Commit regularly so changes are easy to revert.
 - Run long jobs in the background, log to files, and report back.
-- `docs/theory_tutor_prompt.md` is a prompt the user runs in a separate chat to learn the
-  theory.
+- `docs/theory_tutor_prompt.md` (older) is a prompt for a separate tutor chat; `docs/THEORY.md` replaces it as the
+  main teaching material.
 
 ## Layout
 | Path | What |
 |---|---|
 | `setup/` | Install, environment checks, first URDF load, G1 smoke run (see README.md) |
-| `docs/` | Notes and learning material |
+| `docs/` | `THEORY.md` (lessons), `papers.md` (paper notes), `lessons/` (lesson code) |
 | `mjlab/` | Clone of github.com/mujocolab/mjlab (git-ignored). **Don't edit it.** |
 | `galaxea_urdf/` | Clone of github.com/userguide-galaxea/URDF (git-ignored). R1 Pro: `R1Pro/urdf_r1pro_g1z_2026/urdf/r1pro_2026.urdf` |
 | `outputs/` | Generated renders and MJCF (git-ignored) |
@@ -107,3 +106,8 @@ Agreed in principle; each step still gets approved individually.
   - The user confirmed the reference design is Dyna's Taku controller.
   - Added the tutor prompt and this file; first commit.
   - Next: study `wbc.js` and `policy.json` and walk the user through them, then step 1.
+- 2026-11-24:
+  - User handed the task over (main agent), theory first. Wrote `docs/THEORY.md` (lesson plan, reading list,
+    Lesson 1: joints, poses, FK, IK, with numbers from `docs/lessons/lesson1_kinematics.py`).
+  - Paper notes for the 7 assigned papers in `docs/papers.md`. X post not fetchable (HTTP 402).
+  - Next: the user reads Lesson 1; answer follow-ups in the doc; then Lesson 2 (motors and PD control).
