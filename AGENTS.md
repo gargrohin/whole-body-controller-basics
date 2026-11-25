@@ -61,6 +61,8 @@ config, MDP terms), registered as a task with mjlab.
 - It's marked "INTERNAL USE ONLY (Dyna-derived model and data)": use it as a design reference
   only. Downloaded copies stay in `scratch/` and are never committed; don't reuse its
   assets or data.
+- `docs/THEORY.md` Lesson 5 and `docs/lessons/lesson5_taku.py` quote numbers from these files (gains, layout).
+  This repo has no remote; if it is ever pushed anywhere, remove or rewrite Lesson 5 first.
 - Policy: MLP 172 → 512 → 256 → 128 → 21 with ELU, an observation normalizer, 100 Hz
   control, about 12.5k iterations.
 - Observations: references, reference velocities, the robot's matching body poses, joint
