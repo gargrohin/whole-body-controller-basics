@@ -111,3 +111,15 @@ Agreed in principle; each step still gets approved individually.
     Lesson 1: joints, poses, FK, IK, with numbers from `docs/lessons/lesson1_kinematics.py`).
   - Paper notes for the 7 assigned papers in `docs/papers.md`. X post not fetchable (HTTP 402).
   - Next: the user reads Lesson 1; answer follow-ups in the doc; then Lesson 2 (motors and PD control).
+- 2026-11-25:
+  - User asked for all lessons at once (reads offline, asks follow-ups as they go). Wrote Lessons 2–7 in
+    `docs/THEORY.md`, with scripts `docs/lessons/lesson2_pd.py`, `lesson3_sim.py`, `lesson5_taku.py` (CPU).
+  - Findings that matter for the build (all in the lessons):
+    - explicit PD blows up on this model (light wrist links, strongly coupled torso joints 1–3); use MuJoCo
+      position actuators + implicitfast (mjlab default) and add armature (R1 Pro value unknown; 0.01 kg·m² stand-in);
+    - torso kp=4000 with the URDF's 100 N·m limit saturates easily;
+    - the URDF's mesh collision geoms overlap at q=0 (35 contacts, up to 12.5 cm), 8.3k vs 77k CPU steps/s with
+      contacts on/off;
+    - open question: what the real R1 Pro low-level interface accepts (joint position targets with our gains at
+      100 Hz? base twist?) — check Galaxea's SDK before fixing the action space.
+  - Next: answer the user's follow-ups by editing THEORY.md.

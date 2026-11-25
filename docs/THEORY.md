@@ -18,28 +18,36 @@ We plan to train it with PPO in a physics simulator.
 
 ## Lesson plan
 
-One lesson at a time; we move on when you say so.
+All seven lessons are written below. Read them in order: each lesson only uses terms defined in earlier ones.
 
-| # | Topic | Status |
+| # | Topic | Script |
 |---|---|---|
-| 1 | How a robot body is described: joints, positions and orientations of parts, computing the hand's position from the joint angles, and the reverse | written (below) |
-| 2 | How a joint is actually moved: motors, torque, and the feedback rule that turns a target angle into a motor torque | not yet |
-| 3 | What a physics simulator computes each step, and why we run thousands of copies at once on a GPU | not yet |
-| 4 | Whole-body control as an RL problem: what the network sees, what it outputs, what it is rewarded for, when an episode ends | not yet |
-| 5 | The Taku controller from the X post, piece by piece | not yet |
-| 6 | Moving from simulator to the real robot | not yet |
-| 7 | How the 7 papers fit together; then the startup's topics (locomotion, deformable objects, in-context learning, pre- and post-training robot models) | not yet |
+| 1 | How a robot body is described: joints, positions and orientations of parts, computing the hand's position from the joint angles, and the reverse | `lesson1_kinematics.py` |
+| 2 | How a joint is actually moved: motors, torque, and the feedback rule that turns a target angle into a motor torque | `lesson2_pd.py` |
+| 3 | What a physics simulator computes each step, and why we run thousands of copies at once on a GPU | `lesson3_sim.py` |
+| 4 | Whole-body control as an RL problem: what the network sees, what it outputs, what it is rewarded for, when an episode ends | (mjlab code) |
+| 5 | The Taku controller from the X post, piece by piece | `lesson5_taku.py` |
+| 6 | Moving from simulator to the real robot | (mjlab code) |
+| 7 | How the 7 papers fit together; then the startup's topics (locomotion, deformable objects, in-context learning, pre- and post-training robot models) | |
+
+Code paths: our lesson scripts are in `docs/lessons/`; mjlab's code is under `mjlab/src/mjlab/`; the Taku reference
+code is `scratch/taku_ref/wbc.js` (downloaded from the HF Space, local only).
 
 ## Reading list (optional, alongside the lessons)
 
-You don't need these to follow the lessons. Read them for a second explanation or for more depth.
+You don't need these to follow the lessons. Read them for a second explanation or for more depth. All arXiv IDs were
+checked against arXiv on 2026-11-25.
 
 | When | What | Why |
 |---|---|---|
-| With Lessons 1–2 | K. Lynch and F. Park, *Modern Robotics* (2017), free PDF and videos at modernrobotics.org. Ch. 2 (configuration space), Ch. 3 (rotations and rigid-body motions), Ch. 4 (forward kinematics), Ch. 6 (inverse kinematics) | The standard textbook for this material, with clear math |
-| After Lesson 4 | N. Rudin et al., "Learning to Walk in Minutes Using Massively Parallel Deep Reinforcement Learning", CoRL 2021, arXiv 2109.11978 | The source of the recipe we use: PPO with thousands of simulated robots on one GPU. Our trainer (rsl_rl) and simulator framework (mjlab) come from this line of work |
+| With Lessons 1–2 | K. Lynch and F. Park, *Modern Robotics* (2017), free PDF and videos at modernrobotics.org. Ch. 2 (configuration space), Ch. 3 (rotations and rigid-body motions), Ch. 4 (forward kinematics), Ch. 6 (inverse kinematics), Ch. 8 (dynamics), Ch. 11 (robot control) | The standard textbook for this material, with clear math |
+| After Lesson 3 | K. Zakka et al., "mjlab: A Lightweight Framework for GPU-Accelerated Robot Learning", arXiv 2601.22074 (2026) | The framework we will train in |
+| **After Lesson 4: the first paper** | N. Rudin et al., "Learning to Walk in Minutes Using Massively Parallel Deep Reinforcement Learning", CoRL 2021, arXiv 2109.11978 | The source of the recipe we use: PPO with thousands of simulated robots on one GPU. Our trainer (rsl_rl) comes from this work |
 | After Lesson 5 | arXiv 2609.18930, "Learning Holistic Whole-Body Loco-Manipulation with a Bipedal Mobile Manipulator" (one of your 7) | Closest of the 7 to our task: the controller's only command is one gripper target, and it is trained with PPO. It has full tables of inputs and reward terms |
 | After Lesson 5 | arXiv 2611.05372, "PolicyIK" (one of your 7) | The same idea for a single arm, tuned for millimeter accuracy |
+| After Lesson 6 | A. Kumar et al., "RMA: Rapid Motor Adaptation for Legged Robots", arXiv 2107.04034 (2021) | The clearest example of a controller that adapts from its recent history |
+| After Lesson 7 | C. Chi et al., "Universal Manipulation Interface", arXiv 2402.10329 (2024); C. Chi et al., "Diffusion Policy", arXiv 2303.04137 (2023); K. Black et al., "π0", arXiv 2410.24164 (2024) | Where the gripper-pose commands come from, and what a pre-trained robot model looks like |
+| After Lesson 7 | The rest of your 7, in the order of `docs/papers.md` | |
 
 ---
 
@@ -252,4 +260,782 @@ FK and IK are geometry at a single instant. They say nothing about:
 A classical controller solves IK at every control step and adds hand-written rules for each of these. The approach
 we will build instead trains a neural network that maps (target poses, current robot state) to joint commands. The
 network is rewarded for tracking the target while the simulator enforces speed, force, gravity and collisions.
-Lesson 2 covers the first piece of that: how a joint is actually driven to an angle.
+Lesson 2 covers the first piece of that: how a joint is driven to an angle.
+
+---
+
+# Lesson 2: how a joint is driven to an angle
+
+Code: `docs/lessons/lesson2_pd.py`. All numbers below are printed by it. Setup used throughout this lesson:
+
+- the R1 Pro with its chassis fixed in place;
+- contacts switched off, so only joints, gravity and motors matter (contacts are Lesson 3);
+- physics step 0.005 s, as in mjlab's G1 tasks.
+
+## Symbols and terms
+
+| Symbol / term | Meaning |
+|---|---|
+| τ | torque: the turning force a motor applies at a joint, in newton-meters (N·m) |
+| τ_max | the motor's torque limit (URDF `effort`) |
+| q* | target angle for a joint (what we ask for) |
+| q, q̇ | the joint's actual angle (rad) and angular velocity (rad/s) |
+| e = q* − q | angle error |
+| kp | stiffness gain (N·m per rad): torque per unit angle error |
+| kv | damping gain (N·m per rad/s): torque per unit speed (also written kd) |
+| PD rule | τ = kp·e − kv·q̇, clipped to ±τ_max ("proportional + derivative") |
+| I | inertia (kg·m²): how hard it is to spin something about an axis; the rotational version of mass |
+| M(q) | the mass matrix (28×28 for the R1 Pro): the inertia of all joints together, including how they push on each other (Lesson 3) |
+| τ_g | the torque gravity exerts at a joint at the current pose |
+| ω_n | natural frequency √(kp/I), in rad/s |
+| ζ | damping ratio kv / (2√(kp·I)) |
+| armature | extra inertia from the motor's spinning rotor, as felt at the joint through the gearbox |
+| dt | physics time step: the simulator advances time in steps of dt seconds |
+
+## 2.1 What a joint motor does
+
+Each joint has an electric motor behind a gearbox. The motor produces a torque τ at the joint, and it cannot exceed
+its limit τ_max. From the URDF:
+
+| Joints | τ_max (N·m) |
+|---|---|
+| torso joints 1–4 | 100 |
+| arm joints 1–2 (shoulder) | 55 |
+| arm joints 3–4 | 25 |
+| arm joints 5–7 (wrist) | 18 |
+
+**Armature.** A gearbox with ratio N makes the joint turn once while the rotor turns N times. A rotor with inertia
+I_rotor then feels like N²·I_rotor at the joint. MuJoCo calls this added inertia "armature". mjlab computes it from
+motor data sheets (`mjlab/src/mjlab/utils/actuator.py:25-34`). For the G1's 7520-14 motor, its numbers give
+0.489e-4·(4.5·(1 + 48/22))² + 0.098e-4·(1 + 48/22)² + 0.533e-4 = 0.0102 kg·m²
+(`mjlab/src/mjlab/asset_zoo/robots/unitree_g1/g1_constants.py:48-61`). The R1 Pro URDF gives no motor data, so its
+armature is unknown. This lesson uses 0.01 kg·m² on every torso and arm joint as a stand-in.
+
+## 2.2 The PD rule: from a target angle to a torque
+
+A robot controller usually does not output torques directly. It outputs target angles q*, and a fast inner loop
+turns each target into a torque with the **PD rule**:
+
+τ = clip( kp·(q* − q) − kv·q̇,  −τ_max, +τ_max ).
+
+- The kp term pulls the joint toward the target, like a spring.
+- The kv term resists motion, like a shock absorber. Its target velocity is 0.
+
+Code:
+- mjlab's own PD function: `mjlab/src/mjlab/actuator/pd_actuator.py:21-32`, clip at `:68`;
+- our explicit version: `docs/lessons/lesson2_pd.py:83`;
+- MuJoCo's built-in version: force = kp·ctrl − kp·q − kv·q̇, with ctrl = q*. Our script writes these three numbers
+  in `lesson2_pd.py:42-46`, and the Taku demo writes the same three numbers in `scratch/taku_ref/wbc.js:249-252`.
+
+## 2.3 One joint: gravity sag, frequency and damping
+
+Take one joint with inertia I and ignore the others. Newton's law for rotation, with gravity's torque τ_g:
+
+I·q̈ = kp·(q* − q) − kv·q̇ + τ_g.
+
+**Sag.** When the joint comes to rest (q̈ = q̇ = 0): kp·(q* − q) = −τ_g, so q = q* + τ_g/kp. The joint stops short of
+the target by |τ_g|/kp. A PD controller with no gravity correction always sags; the only remedies are a larger kp or
+asking for a target beyond the one you want.
+
+**Example (computed).** Left shoulder joint 1 at q* = −1.2 rad, where the arm points forward and up (gripper at
+(0.603, 0.251, 1.186) m):
+
+- I = 0.7926 kg·m² (the diagonal entry of M for this joint, including armature);
+- gravity torque |τ_g| = 15.44 N·m.
+
+| kp | predicted sag = 15.44 / kp | measured sag | ω_n = √(kp/I) |
+|---|---|---|---|
+| 400 | 38.61 mrad (2.2°) | 37.73 mrad | 22.5 rad/s |
+| 100 | 154.45 mrad (8.8°) | 143.08 mrad | 11.2 rad/s |
+
+The measured values are a bit smaller. A likely reason, not checked: the other arm joints also sag a little, which
+changes the pose and therefore the gravity torque.
+
+**Frequency and damping.** Write the error as e = q* − q and drop gravity. The equation becomes
+I·ë + kv·ė + kp·e = 0. This is a mass on a spring with a damper, and it has two numbers:
+
+- ω_n = √(kp/I): how fast it moves (rad/s);
+- ζ = kv / (2√(kp·I)): how much it is damped.
+
+ζ < 1 oscillates and overshoots; ζ = 1 ("critically damped") is the fastest response without overshoot; ζ > 1 is
+slower. To get a chosen ζ, set kv = 2ζ√(kp·I) (`lesson2_pd.py:60-61`).
+
+**Step response (computed).** The joint starts at rest at −1.1 rad, and the target jumps to −1.2 rad (0.1 rad). t90 is
+the time to cover 90% of the way to where the joint settles.
+
+| Gains | kv | t90 | overshoot | sag | peak torque |
+|---|---|---|---|---|---|
+| kp 400, ζ = 1 | 35.61 | 0.175 s | 0.0% | 37.73 mrad | 40.0 N·m |
+| kp 400, ζ = 0.2 | 7.12 | 0.070 s | 39.1% | 37.73 mrad | 40.0 N·m |
+| kp 400, ζ = 2 | 71.22 | 0.390 s | 0.0% | 37.73 mrad | 40.0 N·m |
+| kp 100, ζ = 1 | 17.81 | 0.285 s | 0.0% | 143.08 mrad | 15.6 N·m |
+
+The peak torque is at the first step: kp × 0.1 rad = 40 N·m for kp = 400.
+
+**A big jump saturates the motor (computed).** If the target jumps 1.2 rad (from 0 to −1.2) with kp = 400, the PD rule
+asks for 400 × 1.2 = 480 N·m. The motor gives at most 55 N·m, so it sits at its limit for 3.5% of the 600 steps
+(21 steps = 0.105 s). While saturated, the joint moves slower than the PD rule intends. This is one reason the Taku
+controller smooths large jumps in its targets (Lesson 5).
+
+## 2.4 Stability: why the simulator's time step matters
+
+A simulator updates velocities in steps of dt. If the PD torque is computed from the current velocity and then
+applied for a whole step (the **explicit** way), the damping update for one joint is
+
+q̇_next = q̇ − dt·(kv/I)·q̇ = (1 − dt·kv/I)·q̇.
+
+If dt·kv/I > 2, the factor (1 − dt·kv/I) is below −1. Each step flips the velocity's sign and makes it larger, and
+the simulation blows up. With coupled joints, kv/I is replaced by the largest value c_max solving
+diag(kv)·x = c·M·x (the joints' combined motion modes). Likewise √(kp/I) is replaced by ω_max from
+diag(kp)·x = ω²·M·x.
+
+The **implicit** way uses the next velocity in the damping term: q̇_next = q̇ − dt·(kv/I)·q̇_next, so
+q̇_next = q̇ / (1 + dt·kv/I). The factor is below 1 for any dt, so damping can never blow up. mjlab uses MuJoCo's
+"implicitfast" integrator, which treats damping this way (`mjlab/src/mjlab/sim/sim.py:103`).
+
+**Computed on the R1 Pro** (hold one pose for 3 s with ζ = 1 on every joint):
+
+| Armature | smallest joint inertia | ω_max·dt | c_max·dt | explicit PD | MuJoCo actuator, implicitfast |
+|---|---|---|---|---|---|
+| 0 | 0.0011 kg·m² (`left_arm_joint5`) | 4.76 | 34.04 | blew up (error 1336 rad) | held (largest error 0.038 rad = the shoulder's sag) |
+| 0.01 | 0.0111 kg·m² | 1.23 | 28.71 | blew up | held (0.038 rad) |
+
+Two things cause the large c_max:
+- Some wrist links are very light in the URDF.
+- Torso joints 1–3 can move together in a way that barely moves any mass. They are strongly coupled in M: the diagonal
+  entries for joints 1–3 are 28.06, 12.01 and 3.63 kg·m², and the off-diagonal entry for joints 1–2 is 17.97.
+
+Explicit damping sized for each joint alone is far too strong for that combined motion. In this test the implicit
+integrator held even without armature. I haven't derived the exact stability limit for the implicit case, so treat
+"implicit damping + some armature" as the safe setup.
+
+**Choosing gains in practice.**
+- mjlab's G1 sets kp = armature·ω² and kv = 2·ζ·armature·ω with ω = 2π·10 rad/s and ζ = 2
+  (`g1_constants.py:112-123`).
+- The Taku file lists its gains directly (Lesson 5). For its shoulder, kp = 400 and kv = 36.53. If kv = 2√(kp·I)
+  (ζ = 1), the implied inertia is (36.53/2)²/400 = 0.834 kg·m², close to the R1 Pro shoulder's own inertia, 0.78 kg·m².
+  This suggests ζ = 1 on the link inertia; it is not confirmed.
+
+**What this means for the controller we train.** The network outputs targets q*, and the PD rule (running every
+physics step) turns them into torques. Three consequences:
+- Gravity sag is part of the environment; the network can learn to aim slightly beyond the hand pose it wants.
+- Big target jumps saturate the motors.
+- The gains kp and kv are design choices we must make for the R1 Pro.
+
+---
+
+# Lesson 3: what a physics simulator computes
+
+Code: `docs/lessons/lesson3_sim.py`. Simulator: MuJoCo 3.16 (CPU) for the checks. mjlab runs the same physics on the
+GPU through MuJoCo Warp.
+
+## Symbols and terms
+
+| Symbol / term | Meaning |
+|---|---|
+| state | everything needed to continue the simulation: positions q and velocities v (= q̇ for our 1-dof joints) |
+| nq, nv | number of position numbers and of velocity numbers |
+| M(q) | mass matrix, nv × nv |
+| c(q, v) | "bias" torques: gravity plus the torques that appear because the joints are moving (centrifugal and Coriolis effects) |
+| τ | torques from actuators, passive elements (joint springs, damping) and applied external forces |
+| f_c | contact forces and joint-limit forces, found by the simulator's constraint solver |
+| J_c | contact Jacobian: maps joint velocities to the velocities at the contact points (same idea as the J in Lesson 1.4) |
+| physics step | one advance of time by dt |
+| decimation | number of physics steps per control step (one network decision) |
+| collision geom | a shape attached to a link, used only to detect contacts |
+
+## 3.1 The equation the simulator solves
+
+For a robot made of rigid links, Newton's laws for all joints together read
+
+M(q)·v̇ + c(q, v) = τ + J_cᵀ·f_c.
+
+- **M(q)** generalizes I from Lesson 2 to many joints. Entry M_ij says how much torque joint i needs when joint j
+  accelerates. It depends on q because the arm's mass distribution changes as it moves.
+- **c(q, v)** is gravity plus motion effects. At rest (v = 0) it is only gravity; Lesson 2's τ_g is −c at v = 0.
+- **τ** is what the motors and springs do.
+- **J_cᵀ·f_c** are forces from contacts and joint limits.
+
+Each step, the simulator:
+1. computes M, c, and the contacts at the current q;
+2. solves for the accelerations v̇ together with the contact forces f_c;
+3. moves time forward by dt.
+
+**Check (computed).** At a random state, I verified with MuJoCo's own numbers that M·v̇ + c equals the sum of all
+torques: the largest mismatch is 5.04e-13 (`lesson3_sim.py:33-34`). For this model:
+
+- nq = nv = 28 (the 28 joints of Lesson 1; the chassis is fixed to the world);
+- M is 28 × 28, symmetric, with smallest eigenvalue 2.18e-4 > 0. Positive eigenvalues mean every motion has positive
+  kinetic energy.
+
+## 3.2 Moving time forward
+
+The simplest update is (semi-implicit) **Euler**:
+
+v_next = v + dt·v̇,   q_next = q + dt·v_next.
+
+I checked one MuJoCo step against this formula by hand: both differences are exactly 0 (`lesson3_sim.py:44-46`).
+"implicitfast" is the same update except that velocity-dependent forces such as PD damping use v_next (Lesson 2.4).
+
+**Two clocks.** Physics needs small steps; the network does not need to decide that often. mjlab's G1 tasks use:
+
+- dt = 0.005 s (200 Hz physics);
+- decimation = 4, so the network acts every 4 × 0.005 = 0.02 s (50 Hz);
+- between decisions, the same targets q* are held while the PD rule runs at every physics step.
+
+Code: `mjlab/src/mjlab/tasks/tracking/tracking_env_cfg.py:305-311` (settings) and
+`mjlab/src/mjlab/envs/manager_based_rl_env.py:437-441` (the loop of 4 physics steps per network step).
+
+The Taku controller acts every 0.01 s (100 Hz, `control_dt` in its `policy.json`). Its physics step is not in the
+file.
+
+## 3.3 Contacts
+
+**Detection.** Contacts are found between collision geoms. The simulator checks pairs of shapes and, for each
+touching or overlapping pair, records:
+- a contact point;
+- a direction (the contact normal);
+- the penetration depth.
+
+**Forces.** The solver then finds forces f_c that:
+- push the shapes apart along the normal, never pull them together;
+- keep friction within the friction cone: |friction force| ≤ μ·|normal force|, where μ is the friction coefficient.
+
+MuJoCo's contacts are "soft": they allow a small penetration and solve an optimization problem for f_c, iterated a
+fixed number of times. mjlab's G1 tracking task uses 10 solver iterations (`tracking_env_cfg.py:307-308`).
+
+**Cost.** Checking mesh shapes against each other is expensive. Simple shapes (spheres, capsules, boxes) are far
+cheaper.
+
+**The R1 Pro URDF (computed).**
+- All 43 collision geoms are meshes, with 398,622 vertices in total.
+- At q = 0, with the robot alone, there are 35 contact points between 11 pairs of bodies. The deepest are
+  `base_link`↔`torso_link1` (124.9 mm overlap) and `base_link`↔the steering motors (up to 71.6 mm)
+  (`lesson3_sim.py:50-65`).
+- MuJoCo normally skips contacts between a body and its parent. A likely reason these pairs are not skipped, not
+  checked further: `base_link` is welded to the world in this test model, and the parent rule does not apply to the
+  world.
+
+Either way, the training model needs simple collision shapes, and an explicit choice of which body pairs may collide.
+
+## 3.4 Speed, and why thousands of robots run on one GPU
+
+**One CPU core (computed, `lesson3_sim.py:68-84`).**
+
+| Setting | physics steps per second |
+|---|---|
+| R1 Pro, mesh contacts on | 8,271 |
+| R1 Pro, contacts off | 77,143 |
+
+**What PPO needs.** One PPO iteration in mjlab's G1 setup collects 4096 robots × 24 network steps
+(`mjlab/src/mjlab/tasks/tracking/config/g1/rl_cfg.py:44`). Each network step is 4 physics steps, so
+4096 × 24 × 4 = 393,216 physics steps. On one CPU core with mesh contacts that would take 393,216 / 8,271 = 47.5 s,
+per iteration, and training takes thousands of iterations.
+
+**The GPU.** MuJoCo Warp runs the same computation for thousands of robot copies in parallel. They are independent
+worlds, so each copy is one lane of parallel work.
+
+Measured on our H100 (2026-10-23, `smoke_g1_1500.log`): mjlab's G1 velocity task with 4096 robots ran at:
+
+- 0.85 s per iteration: 0.74 s collecting data, 0.11 s on the PPO update;
+- 110,782 network steps per second, i.e. 443,128 physics steps per second.
+
+This is a different robot with simpler collision shapes, so it is not a direct comparison. It shows the scale:
+roughly 50× one CPU core's R1 Pro rate.
+
+**Consequence for us.** The training model of the R1 Pro must have:
+- simple collision shapes;
+- a limited set of colliding pairs;
+- armature;
+- position actuators.
+
+That is the first build step.
+
+---
+
+# Lesson 4: whole-body control as an RL problem
+
+You know PPO. This lesson is about the robot-specific parts: what goes in, what comes out, what is rewarded, and how
+mjlab runs it. Code pointers are to mjlab's G1 motion-tracking task (`mjlab/src/mjlab/tasks/tracking/`): there the
+robot copies a recorded human motion, which is the mjlab task closest to ours.
+
+## Symbols and terms
+
+| Symbol / term | Meaning |
+|---|---|
+| o_t | observation: the numbers the network sees at control step t |
+| a_t | action: the network's output at step t (one number per controlled joint, plus any base command) |
+| r_t | reward at step t |
+| π_θ(a \| o) | the policy (actor network with weights θ) |
+| V_φ(·) | the value network (critic) |
+| command | the task given to the controller: here, the target poses to reach |
+| q_default | a fixed "home" configuration that actions are measured from |
+| s | action scale: radians of target change per unit of action |
+| episode | one run from reset to termination or time-out |
+| termination | the episode ends because something went wrong (fell, lost track) |
+| time-out | the episode ends because its time ran out |
+| N, K | number of parallel robots (environments), and network steps per robot per PPO iteration |
+
+In the G1 task, the **root** is the robot's main body (the pelvis), the one every other link hangs from; the
+**reference** is the recorded motion at the current time.
+
+## 4.1 One environment step, as mjlab runs it
+
+`mjlab/src/mjlab/envs/manager_based_rl_env.py:386-491`, for all N robots at once:
+
+1. Take the network's action a_t and turn it into joint targets q* (`:435`, details in 4.2).
+2. Run 4 physics steps (decimation); at each one, the PD rule turns q* into torques (`:437-441`).
+3. Check terminations and time-outs (`:452-454`).
+4. Compute the reward (`:456`).
+5. Reset the robots whose episode ended (`:468-472`).
+6. Update the commands, e.g. pick new targets when a timer runs out (`:486`).
+7. Compute the next observation o_{t+1} (`:491`).
+
+The code is split into "managers", one per item: action, observation, reward, termination, command and event
+(`mjlab/src/mjlab/managers/`). A task is a configuration that lists the terms each manager uses.
+
+## 4.2 The action: target angles around a home pose
+
+The network outputs a_t ∈ ℝᵏ. The joint targets are
+
+q* = q_default + s ⊙ a_t
+
+(⊙ = entry by entry; `mjlab/src/mjlab/envs/mdp/actions/actions.py:157`, with q_default as the offset at `:219`).
+
+- With s = 0.5 rad (the Taku arms), a = 1 asks for 0.5 rad from home.
+- The network's outputs then stay near the range [−1, 1], which suits networks.
+- mjlab's G1 sets s = 0.25·τ_max/kp per joint (`g1_constants.py:288`): a = 1 then means "a quarter of the motor's
+  torque limit, if the joint were at home".
+
+During training the actor is a Gaussian: a_t ~ N(μ_θ(o_t), σ²). σ is one learned number per action dimension,
+starting at 1.0 (`mjlab/src/mjlab/tasks/tracking/config/g1/rl_cfg.py:17-21`). At deployment, the mean μ_θ(o_t) is
+used.
+
+## 4.3 The observation
+
+Typical contents (the G1 tracking actor, `tracking_env_cfg.py:47-80`):
+
+| Term | What | Why |
+|---|---|---|
+| command | the targets | the task |
+| joint positions | q − q_default | where the body is |
+| joint velocities | q̇ | where it is going |
+| base linear and angular velocity | in the base's own frame | how the base moves |
+| gravity direction | the world's "down" vector written in the base frame: R_baseᵀ·(0, 0, −1) | which way the base is tilted |
+| last action | a_{t−1} | the network can't remember on its own; this tells it what it asked for last |
+
+**Normalization.** Each input is standardized: (o − mean) / (std + ε). The mean and std are running statistics
+collected during training (`obs_normalization=True`, `rl_cfg.py:16`) and frozen into the exported policy. The Taku
+file stores them with ε = 0.01.
+
+**Noise.** During training, the actor's inputs get uniform random noise (`tracking_env_cfg.py:54-77`). For example,
+joint positions get ±0.01 rad, joint velocities ±0.5 rad/s, base angular velocity ±0.2 rad/s. Real sensors are
+noisy, and a network trained on perfect numbers can rely on details that don't exist on the robot (Lesson 6).
+
+**Asymmetric actor-critic.** The critic gets more than the actor: noise-free values plus extra simulator-only
+quantities such as body positions (`tracking_env_cfg.py:82-118`). This is allowed because the critic is used only
+during training. A better value estimate gives better advantages, and the actor still uses only what the real robot
+can measure.
+
+## 4.4 Commands: what the controller is asked to do
+
+The command is sampled by the environment and is part of the observation. It is the main design decision for a
+tracking controller, because the controller only learns to handle the commands it saw in training.
+
+- The G1 tracking task's commands come from recorded human motions.
+- PolicyIK (2611.05372) samples hand targets by FK of random joint configurations, so every target is reachable,
+  and changes the target every 4 s without resetting the arm.
+- Our plan: targets made by FK of random whole-body configurations, so they are reachable by construction, plus
+  smooth trajectories between them, so the controller learns to follow moving targets.
+
+## 4.5 The reward
+
+Each step's reward is a weighted sum of terms, times the control step dt (`mjlab/src/mjlab/managers/reward_manager.py:39`):
+
+r_t = dt · Σ_i w_i · r_i(s_t, a_t).
+
+**Tracking terms** use an exponential kernel of the error (`mjlab/src/mjlab/tasks/tracking/mdp/rewards.py:26-33`):
+
+r = exp(−‖e‖² / σ²),
+
+so r = 1 at zero error and decays with error. σ decides which errors the term "sees" (computed):
+
+| error ‖e‖ | σ = 0.3 m | σ = 0.05 m |
+|---|---|---|
+| 5 cm | 0.9726 | 0.3679 |
+| 1 cm | 0.9989 | 0.9608 |
+
+- With σ = 0.3 m the reward barely changes between 1 cm and 5 cm: no push toward precision, but a usable signal from
+  far away.
+- With σ = 0.05 m it is the reverse.
+
+So papers often use two kernels per quantity, one coarse and one fine (e.g. PolicyIK, and the "coarse" and "fine"
+orientation terms of 2609.18930).
+
+**Penalty terms** have negative weights. In the G1 tracking task (`tracking_env_cfg.py:209-249`):
+- action change ‖a_t − a_{t−1}‖², weight −0.1, for smooth motion;
+- being at joint limits, weight −10;
+- self-collisions, weight −10.
+
+The G1 tracking rewards, for comparison:
+- body root position and orientation (w = 0.5 each; σ = 0.3 m and 0.4 rad);
+- body link positions and orientations (w = 1.0 each);
+- link velocities (w = 1.0).
+
+The Taku reward is not public; ours has to be designed.
+
+## 4.6 Episodes: termination and time-out
+
+- **Episode length.** G1 tracking episodes last 10 s = 10 / (0.005 × 4) = 500 network steps
+  (`tracking_env_cfg.py:312`; formula at `manager_based_rl_env.py:111`).
+- **Termination** (`tracking_env_cfg.py:257-275`, functions in `tasks/tracking/mdp/terminations.py`). The episode
+  ends early if any of these hold:
+  - the robot's root height differs from the reference's by more than 0.25 m;
+  - its tilt differs too much: the vertical component of the gravity direction in the root frame (1 = upright,
+    0 = lying on its side) differs from the reference's by more than 0.8;
+  - an end effector's height differs by more than 0.25 m.
+- **Why end early.** A run that has gone badly would otherwise fill the batch with useless states.
+- **Time-outs are different.** The robot did nothing wrong; the clock ran out. So the return should not be cut to
+  zero there. rsl_rl adds γ·V(s_t) to the last reward of a timed-out episode, as an estimate of the reward that
+  would have followed (`mjlab/.venv/lib/python3.13/site-packages/rsl_rl/algorithms/ppo.py:154-156`).
+
+## 4.7 PPO settings and what they mean in robot time
+
+mjlab's G1 tracking settings (`rl_cfg.py:12-45`):
+
+- N = 4096 robots, K = 24 steps each: 98,304 transitions per iteration;
+- 5 epochs over the batch, 4 minibatches of 98,304 / 4 = 24,576;
+- actor and critic: MLPs 512 → 256 → 128 with ELU activations (the same shape as the Taku network);
+- clip 0.2, entropy coefficient 0.005, learning rate 1e-3 adapted to a KL target of 0.01, λ = 0.95;
+- γ = 0.99. At 50 Hz the effective horizon 1/(1 − γ) = 100 steps is 2 s of robot time. A controller that should plan
+  further ahead needs a larger γ, and a 100 Hz controller with the same γ looks only 1 s ahead.
+
+**Curriculum** means changing the task difficulty during training, for example widening the target range as the
+policy improves. mjlab has a curriculum manager (`mjlab/src/mjlab/managers/curriculum_manager.py`); the velocity
+task uses one (`mjlab/src/mjlab/tasks/velocity/mdp/curriculums.py`).
+
+---
+
+# Lesson 5: the Taku controller, piece by piece
+
+Sources:
+- the HF Space `VectorW/dyna-taku-parody`. Its README says it is a personal (fan) project, released with Dyna
+  Robotics' permission, not an official Dyna product;
+- its controller code `scratch/taku_ref/wbc.js`, which says it is a line-for-line port of Taku's training code;
+- the network metadata `scratch/taku_ref/policy.json`. Its `source` field is
+  `logs/rsl_rl/taku_wbc/2026-10-12_11-17-33_v5/model_12498.pt`: trained with rsl_rl, iteration 12,498.
+
+The X post itself could not be fetched. Numbers in this lesson are printed by `docs/lessons/lesson5_taku.py`.
+
+## Symbols and terms
+
+| Symbol / term | Meaning |
+|---|---|
+| footprint | the desired pose of the base on the floor: (x, y, ψ), ψ = heading (yaw) angle |
+| twist | a base velocity command (v_x, v_y, ω_z): forward speed, sideways speed, turning rate |
+| swerve module | a wheel unit that can both steer (turn the wheel's heading) and roll |
+| p_tgt, p_ref | a target point as commanded, and its smoothed version that the network sees |
+| quaternion | 4 numbers (w, x, y, z) with unit length that store a rotation (5.3) |
+| rot6d | a rotation stored as the first two columns of its rotation matrix (5.3) |
+| base yaw frame | a frame at the base position whose x axis points along the base's heading, with z vertical (5.2) |
+
+## 5.1 The robot, as the controller sees it
+
+Taku is Dyna's wheeled humanoid. Its joints (from `policy.json`), next to the R1 Pro's (Lesson 1):
+
+| Part | Taku | R1 Pro |
+|---|---|---|
+| Base | 4 swerve modules: 4 steering joints + 4 wheel joints | 3 swerve modules: 3 + 3 |
+| Torso | 4: `folding_low`, `folding_high`, `waist_pitch` (bend), `waist_yaw` (turn) | 4: `torso_joint1-3` (bend), `torso_joint4` (turn) |
+| Head | 3 joints (observed, not controlled by this network) | none (the head is fixed) |
+| Arms | 2 × 7 | 2 × 7 |
+
+The bodies are close enough that the design carries over almost directly.
+
+## 5.2 The command: five points, three orientations, one footprint
+
+The code calls the command set "URR" (the files don't say what it stands for). It contains:
+
+| Key | Position (3) | Orientation | Where on the robot it is measured |
+|---|---|---|---|
+| `chest` | yes | yes | 0.143 m above the origin of `torso_waist_pitch_link` |
+| `ee_l`, `ee_r` | yes | yes | sites `left_/right_ee_fk_target_frame` (the hand points) |
+| `elbow_l`, `elbow_r` | yes | no | fixed offsets from the elbow links |
+| footprint | (x, y, ψ) of the base | | `agv_base` |
+
+Why chest and elbows as well as hands? Lesson 1.4 counted 9 free numbers left after fixing both hands' poses. The chest
+pose and elbow positions pin most of them down, so a recorded human motion fixes the whole posture.
+
+Where commands come from in the demo (`wbc.js:102-154`):
+- **Clips:** recorded motions, shifted and rotated to start at the robot's current base pose (`wbc.js:113-130`).
+- **Teleoperation:** you drag the hands; the footprint integrates a twist; the elbow targets are set to wherever the
+  robot's elbows currently are (`wbc.js:142`). The elbow error is then always zero, so the network is free to place
+  the elbows. The code comment calls this "no elbow preference".
+
+The second case is our case: a UMI policy gives hand poses only.
+
+**Base yaw frame.** Every position goes into the observation relative to the base, rotated by −ψ
+(`wbc.js:193`):
+
+p_b = ( R_z(−ψ)·(p_xy − base_xy),  p_z ).
+
+The height p_z is kept as world height. Then the controller's inputs don't depend on where the robot is in the room
+or which way it faces, only on where the targets are relative to it.
+
+## 5.3 Two ways to store a rotation
+
+**Quaternion.** A rotation by angle θ about unit axis u is q = (cos(θ/2), u·sin(θ/2)): 4 numbers, unit length.
+q and −q give the same rotation, so the code flips signs to keep w ≥ 0 when it compares rotations
+(`wbc.js:177, 181`). MuJoCo stores body orientations as quaternions. The heading is
+ψ = atan2(2(wz + xy), 1 − 2(y² + z²)) (`wbc.js:24`).
+
+**rot6d.** The first two columns of the rotation matrix R (Lesson 1.2): 6 numbers. The third column is their cross
+product, so nothing is lost. Networks get rot6d rather than quaternions because it changes continuously with the
+rotation. A quaternion jumps between q and −q, and angles jump at ±180°. The code takes R_z(−ψ)·R (the rotation in
+the base yaw frame) and writes its first two columns (`wbc.js:194-198`).
+
+Headings get the same care: the footprint heading error Δψ goes in as (sin Δψ, cos Δψ) (`wbc.js:201`), which has no
+jump at ±π.
+
+## 5.4 The 172 inputs
+
+From `policy.json` and `wbc.js:189-223` (sums checked in `lesson5_taku.py:15-22`):
+
+| Term | Size | Contents |
+|---|---|---|
+| `urr_ref` | 37 | footprint: (Δx, Δy) in the base yaw frame + (sin Δψ, cos Δψ) = 4; 5 points × 3 = 15; 3 orientations × 6 (rot6d) = 18 |
+| `urr_ref_vel` | 18 | footprint velocity 3 + 5 point velocities × 3 = 15 (no angular velocities) |
+| `urr_robot` | 33 | the same 5 points and 3 orientations, measured on the robot now: 15 + 18 |
+| `joint_pos` | 25 | q − q_default for 4 steering + 4 torso + 3 head + 14 arm joints |
+| `joint_vel` | 29 | those 25 plus the 4 wheel speeds |
+| `base_lin_vel` | 3 | base velocity in the base frame |
+| `base_ang_vel` | 3 | base angular velocity |
+| `gravity` | 3 | world "down" written in the base frame (`wbc.js:219`) |
+| `actions` | 21 | the previous action |
+| **total** | **172** | |
+
+Note what is absent: the raw target p_tgt. The network sees only the smoothed p_ref (5.6) and the robot's own current
+points, and must work out the error itself.
+
+## 5.5 The network and the action
+
+**Network.**
+- An MLP 172 → 512 → 256 → 128 → 21 with ELU, plus the input normalizer of Lesson 4.3 (ε = 0.01).
+- That is 172·512 + 512 + 512·256 + 256 + 256·128 + 128 + 128·21 + 21 = 255,509 weights and biases. The normalizer's
+  mean starts at float index 255,509 in the weight file, which confirms the count (`lesson5_taku.py:25`).
+- This is the same shape as mjlab's default for G1 tracking (Lesson 4.7).
+
+**Action, 21 numbers** (`wbc.js:300-304`):
+- **18 joint targets:** q* = q_default + s·a with q_default = 0, s = 0.3 for the 4 torso joints and 0.5 for the 14 arm
+  joints (Lesson 4.2).
+- **3 base twist numbers:** (v_x, v_y, ω_z) = clip(a, −1, 1) ⊙ (0.6 m/s, 0.6 m/s, 1.0 rad/s).
+- The wheels are not controlled by the network. Code outside the network turns the twist into steering angles and
+  wheel speeds. That code is in the demo's worker, which we have not read. The standard way for a module at position
+  (x_i, y_i) from the base center: its velocity is (v_x − ω_z·y_i, v_y + ω_z·x_i). The steering angle is that
+  vector's direction, and the wheel speed is its length divided by the wheel radius, 0.0625 m in `policy.json`.
+
+**PD gains** (`policy.json`; implied inertias in `lesson5_taku.py:59-64`):
+
+| Joint | kp | kv |
+|---|---|---|
+| `folding_low` | 8000 | 1365.99 |
+| `folding_high` | 8000 | 873.28 |
+| `waist_pitch` | 4000 | 335.53 |
+| `waist_yaw` | 4000 | 200.83 |
+| shoulders (3 per arm) | 400 | 36.53 / 37.39 / 21.66 |
+| elbow | 250 | 16.60 |
+| wrists (3 per arm) | 60 | 2.36 / 2.52 / 2.43 |
+
+## 5.6 The reference filter: smoothing the targets
+
+`wbc.js:157-186` (one position: `lesson5_taku.py:29-57`). Every control step (dt = 0.01 s), for each point:
+
+1. Let Δ = p_tgt(t) − p_tgt(t − dt), the target's change this step. If ‖Δ‖ < 0.025 m, add Δ to p_ref directly.
+   Small changes pass through with no lag.
+2. Let e = p_tgt − p_ref. Move p_ref toward p_tgt by min(a·‖e‖, v_max·dt), with a = 1 − exp(−dt/τ).
+3. The reference velocity (p_ref(t) − p_ref(t − dt)) / dt goes into the observation (`urr_ref_vel`).
+
+With τ = 0.2 s and v_max = 1.0 m/s: a = 1 − exp(−0.01/0.2) = 0.04877, and the cap is 1.0 × 0.01 = 0.010 m per step.
+
+- When ‖e‖ < 0.010 / 0.04877 = 0.2050 m, the a·‖e‖ term is smaller: p_ref closes the gap exponentially with time
+  constant τ = 0.2 s.
+- Above that, it moves at the speed cap of 1 m/s.
+
+Computed responses to a target that jumps once and then stays:
+
+| Jump | after the first step | within 1 cm after | peak reference speed |
+|---|---|---|---|
+| 2 cm (below the 2.5 cm pass-through threshold) | 2.00 cm (passed through) | 0.01 s | 2.00 m/s |
+| 10 cm | 0.49 cm | 0.47 s | 0.49 m/s |
+| 50 cm | 1.00 cm | 0.90 s | 1.00 m/s |
+
+The same logic is used for:
+- orientations: pass-through below 0.1 rad, speed cap 2.5 rad/s;
+- the footprint: τ = 0.4 s, 0.5 m/s, 2.5 rad/s.
+
+**Why this design.**
+- Large jumps would saturate the motors (Lesson 2.3) and ask for impossible motion. The filter turns them into
+  reachable, smooth references.
+- A stream of small changes, like a teleoperator or a policy streaming hand poses at a high rate, passes through
+  unchanged.
+- The network sees both where to be (`urr_ref`) and how fast that point is moving (`urr_ref_vel`), so it can move
+  with the target instead of lagging behind it.
+
+## 5.7 What is not public
+
+None of the following is in the files:
+- the reward;
+- how commands were sampled in training;
+- terminations;
+- randomization;
+- the physics step;
+- the number of parallel robots.
+
+Those form the training recipe, and designing them for the R1 Pro is the main research work of this task.
+
+---
+
+# Lesson 6: from simulator to the real robot
+
+No script for this lesson; pointers are to mjlab settings and to papers.
+
+## Symbols and terms
+
+| Symbol / term | Meaning |
+|---|---|
+| sim-to-real gap | every way the simulator differs from the real robot |
+| domain randomization | sampling simulator parameters (masses, friction, ...) differently for each robot copy, so the policy has to work for all of them |
+| latency | the delay between measuring the state and the motor acting on the network's answer |
+| privileged information | quantities the simulator knows exactly but the real robot cannot measure |
+| teacher-student | train a "teacher" policy with privileged inputs, then train a "student" with only real inputs to copy it |
+| sim-to-sim | testing a policy in a second, different simulator before hardware |
+
+## 6.1 Where the simulator is wrong
+
+For the R1 Pro specifically:
+
+- **Masses and inertias** come from CAD files. Cables, covers and grippers make the real robot differ.
+- **Motors.** Lesson 2 needed an armature value that the URDF doesn't have (we used a stand-in). Real motors also
+  have friction, gear backlash, and torque limits that fall off at high speed.
+- **Delays.** The real loop of reading sensors, running the network, sending targets and the motor reacting takes
+  milliseconds. One control step at 100 Hz is 10 ms.
+- **Sensors.** Joint encoders have offsets; the base velocity has to be estimated from wheel and inertial sensors.
+- **The base.** Our plan models the base as joints that follow the twist command directly, with no wheels. The real
+  base accelerates within limits and its wheels can slip. The training model needs at least a lag and acceleration
+  limits on the base's response; how much detail is needed is an open design question.
+
+## 6.2 Randomize what you can't measure
+
+Domain randomization (introduced by Tobin et al., arXiv 1703.06907; used for legged robots by Tan et al., arXiv
+1804.10332) samples uncertain parameters per robot copy, so the policy can't rely on any one exact value.
+
+mjlab's G1 tracking task randomizes (`mjlab/src/mjlab/tasks/tracking/tracking_env_cfg.py:165-205`):
+
+| Event | When | Range |
+|---|---|---|
+| push (set the base velocity) | every 1–3 s | x, y ±0.5 m/s; z ±0.2 m/s; roll, pitch ±0.52 rad/s; yaw ±0.78 rad/s (`:30-37`) |
+| center-of-mass offset of the torso | at startup | x ±0.025 m, y and z ±0.05 m |
+| joint encoder bias | at startup | ±0.01 rad |
+| foot friction | at startup | 0.3 to 1.2 |
+
+On top of this: the observation noise of Lesson 4.3. mjlab can also delay actuator commands by a random number of
+physics steps (`mjlab/src/mjlab/actuator/actuator.py:67-82`).
+
+The cost: a policy that must work for every sampled world is more cautious and less precise in any single one. Ranges
+should cover the real uncertainty and not much more.
+
+## 6.3 Information the real robot doesn't have
+
+- **Asymmetric actor-critic** (Lesson 4.3) handles it for the critic.
+- **Teacher-student.** Train a teacher with privileged inputs (true friction, true masses, true base velocity). Then
+  train a student, which sees only real inputs plus its recent history, to output what the teacher would. Used for
+  legged robots by Lee et al. (arXiv 2010.11251), and in COWBOY (2610.28948) to distill several experts into one
+  student.
+- **Adapting from history.** RMA (arXiv 2107.04034) trains a module that looks at the last stretch of observations and
+  actions and infers a compact summary of the environment's parameters. The policy then uses that summary. 2609.18930
+  does the same with a Transformer + GRU history encoder: 88.3% success with it, 69.9% without (`docs/papers.md`).
+
+## 6.4 The path to hardware
+
+1. **Sim-to-sim.** Train in MuJoCo Warp, then test the exported policy in plain MuJoCo with different settings, or in
+   another simulator. SONIC (2511.07820) trained in Isaac Lab and compared policies in MuJoCo. Anything that breaks
+   here would break on the robot.
+2. **Hardware, carefully.** Low gains and slow targets first, then the full range.
+
+**Open question for the R1 Pro:** what does its low-level interface accept? We need joint position targets with our
+own kp/kv at 100 Hz for the torso and arms, plus a twist command for the base. I have not checked Galaxea's SDK; this
+needs to be confirmed before the training design is frozen, because it fixes the action space.
+
+---
+
+# Lesson 7: the bigger picture
+
+## 7.1 Where the 7 papers sit
+
+Two questions sort them: what the controller is told to do, and how the controller is made.
+
+| Paper | What it is told | How it is made |
+|---|---|---|
+| 2609.18930 (biped + arm) | one gripper pose | PPO (Isaac Lab), with a history encoder |
+| 2611.05372 PolicyIK | one gripper pose (arm only) | PPO |
+| 2610.28948 COWBOY | gripper pose + gaze point | hand-designed (geometric fabrics); RL only for grasping on top |
+| 2511.07820 SONIC | a full-body reference motion | PPO at large scale (up to 128 GPUs) |
+| 2610.28480 SuperMimic | a full-body reference motion | a learned simulator model used to train the policy by gradients (abstract only) |
+| 2604.12509 WHOLE-MoMa | task progress (doors, drawers) | offline RL on data from a hand-tuned controller |
+| 2610.08381 Legs to Wheels | human video → robot motion | kinematic retargeting (no learned controller) |
+
+Taku and our plan sit between the first two rows and SONIC. The command is a few body points (hands, plus chest and
+elbows when available), and the controller is trained by PPO.
+
+## 7.2 Why split "what to do" from "how the body does it"
+
+The note you were given describes a two-layer stack:
+
+1. A manipulation policy, trained on UMI data, outputs gripper poses.
+2. A whole-body controller turns those into joint commands.
+
+Reasons this is robust:
+- The upper layer never sees the robot's joints. UMI data has no joints in it, so the same data and policy can drive
+  different robots.
+- Balance, torque limits, joint limits and base motion are handled in the lower layer. That layer can be trained in
+  simulation with unlimited data, because its task (reach this pose) is easy to state and to reward.
+- Each layer can be tested on its own: the controller's tracking error in centimeters and degrees, and the policy's
+  task success.
+
+The cost: the upper layer can ask for poses that the body cannot reach quickly. The interface (rates, smoothing,
+what "reachable" means) needs care. The Taku filter in Lesson 5.6 is one answer.
+
+## 7.3 The startup's topics
+
+I don't know the startup's stack. These are the standard meanings and how each connects to this project.
+
+**Locomotion** is moving the base: walking for legged robots, driving for wheeled ones. For legs, RL in massively
+parallel simulation is the standard method: Lee et al. 2020 (arXiv 2010.11251), Rudin et al. 2021 (arXiv
+2109.11978), RMA 2021 (arXiv 2107.04034). It is the same recipe as Lessons 3–6, with a velocity command instead of
+hand poses. For the R1 Pro, locomotion is the base twist inside our controller.
+
+**Deformable object manipulation** means cloth, cables, bags, food.
+- Hard because the object's state is a whole shape (thousands of numbers, often hidden by folds), and simulating it
+  accurately and fast is difficult.
+- So most current systems learn from real demonstrations instead of simulation. π0 (arXiv 2410.24164) shows laundry
+  folding; FlingBot (arXiv 2105.03655) learns fast flinging motions to unfold cloth.
+- The whole-body connection: these tasks need two hands, a large workspace (reaching across a table, bending down to
+  a basket) and smooth, compliant motion. That is the job of the controller under the policy.
+
+**In-context learning** means the model changes its behavior based on what is in its input, with no weight updates.
+Two forms are relevant:
+- adapting to the current conditions from recent history, inside a controller (RMA; the history encoder of
+  2609.18930; Lesson 6.3);
+- learning a new task from a few demonstrations given as a prompt. For example, In-Context Imitation Learning via
+  Next-Token Prediction (arXiv 2408.15980) feeds demonstration trajectories into a Transformer policy, which then
+  performs the task.
+
+**Pre-training and post-training robot models.**
+- Pre-training: train one large model on very diverse data (many robots and tasks, plus web images and text), giving
+  a vision-language-action model (VLA). Examples: OpenVLA (arXiv 2406.09246), π0 (arXiv 2410.24164).
+- Post-training: adapt it to one robot and task, by fine-tuning on that robot's demonstrations (as in your RoboTwin
+  work) and by RL.
+- Policies that output actions as chunks of future poses are often trained with diffusion or flow models
+  (Diffusion Policy, arXiv 2303.04137).
+- When such a model outputs gripper poses (as UMI-trained policies do, arXiv 2402.10329), a whole-body controller is
+  what lets the same pre-trained model run on a new body. That makes our project the lowest layer of the same stack.
