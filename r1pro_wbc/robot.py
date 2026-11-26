@@ -1,0 +1,141 @@
+"""R1 Pro robot config for mjlab (Stage 1: fixed base, torso + both arms actuated).
+
+Everything about the robot's motors lives here: which joints are driven, torque limits,
+armature, PD gains, the default pose and the action scale.
+"""
+
+from __future__ import annotations
+
+import functools
+import math
+
+import mujoco
+import numpy as np
+
+from mjlab.actuator import BuiltinPositionActuatorCfg
+from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
+
+from r1pro_wbc import mjcf
+
+TORSO_JOINTS = tuple(f"torso_joint{i}" for i in range(1, 5))
+ARM_JOINTS = {s: tuple(f"{s}_arm_joint{i}" for i in range(1, 8)) for s in ("left", "right")}
+ACTUATED_JOINTS = (*TORSO_JOINTS, *ARM_JOINTS["left"], *ARM_JOINTS["right"])  # 18 joints
+
+# Torque limits from the URDF <limit effort>, N*m.
+EFFORT_LIMIT = {
+  **{j: 100.0 for j in TORSO_JOINTS},
+  **{
+    f"{s}_arm_joint{i}": e
+    for s in ("left", "right")
+    for i, e in zip(range(1, 8), (55, 55, 25, 25, 18, 18, 18))
+  },
+}
+
+# Rotor inertia felt at each joint (kg*m^2). The R1 Pro's real value is unknown; this is a
+# stand-in of the same size as the G1's 7520 motors (THEORY.md 2.1, 2.4). It keeps the light
+# wrist links from making the joint-space dynamics too fast for the 5 ms physics step.
+ARMATURE = 0.01
+
+# Stiffness kp, N*m/rad. Arms: the Taku controller's values (THEORY.md 5.5).
+# Torso: lower than Taku's 4000-8000 because the R1 Pro torso motors are limited to 100 N*m
+# (THEORY.md 2.3: with kp=4000 an error of 0.025 rad already saturates the motor). With
+# kp=1000 the motor saturates at 0.1 rad of error, and gravity (at most 80 N*m on the
+# sampled targets, see targets.py) sags the torso by at most 0.08 rad, which the policy can
+# learn to correct by aiming beyond the target.
+KP = {
+  **{j: 1000.0 for j in TORSO_JOINTS[:3]},
+  "torso_joint4": 400.0,  # yaw: carries no gravity load
+  **{
+    f"{s}_arm_joint{i}": kp
+    for s in ("left", "right")
+    for i, kp in zip(range(1, 8), (400, 400, 400, 250, 60, 60, 60))
+  },
+}
+
+# Damping ratio for kv = 2 * zeta * sqrt(kp * I), with I the joint's own inertia (diagonal of
+# the mass matrix, armature included) at the default pose. zeta = 1 is critical damping: the
+# fastest return without overshoot for a single joint (THEORY.md 2.3). Taku's shoulder gains
+# match this rule on the R1 Pro's own shoulder inertia (THEORY.md 2.4).
+DAMPING_RATIO = 1.0
+
+# Default pose: torso upright, arms hanging slightly forward and out, elbows bent ~57 degrees,
+# hands in front of the robot at about 1 m height. Not at a joint limit, no contacts.
+DEFAULT_JOINT_POS = {
+  **{j: 0.0 for j in TORSO_JOINTS},
+  "left_arm_joint1": -0.3,
+  "right_arm_joint1": -0.3,
+  "left_arm_joint2": 0.15,  # left arm out (+), right arm out (-): the axes are mirrored
+  "right_arm_joint2": -0.15,
+  "left_arm_joint4": -1.0,
+  "right_arm_joint4": -1.0,
+}
+
+# Action scale: q_target = q_default + scale * action (Taku's values, THEORY.md 5.5).
+ACTION_SCALE = {**{j: 0.3 for j in TORSO_JOINTS}, r".*_arm_joint\d": 0.5}
+
+# Joint limits are softened to 90% of their range for the joint-limit penalty.
+SOFT_JOINT_LIMIT_FACTOR = 0.9
+
+
+def default_qpos(m: mujoco.MjModel) -> np.ndarray:
+  q = np.zeros(m.nq)
+  for j, v in DEFAULT_JOINT_POS.items():
+    q[m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j)]] = v
+  return q
+
+
+def compile_cpu_model() -> mujoco.MjModel:
+  """The robot alone on CPU, with armature set (no actuators). For gain and test math."""
+  spec = mjcf.get_spec()
+  for j in ACTUATED_JOINTS:
+    spec.joint(j).armature = ARMATURE
+  return spec.compile()
+
+
+@functools.cache
+def joint_inertia_at_default() -> dict[str, float]:
+  m = compile_cpu_model()
+  d = mujoco.MjData(m)
+  d.qpos[:] = default_qpos(m)
+  mujoco.mj_forward(m, d)
+  M = np.zeros((m.nv, m.nv))
+  mujoco.mj_fullM(m, d, M)
+  out = {}
+  for j in ACTUATED_JOINTS:
+    dof = m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j)]
+    out[j] = float(M[dof, dof])
+  return out
+
+
+@functools.cache
+def damping_gains() -> dict[str, float]:
+  inertia = joint_inertia_at_default()
+  return {j: 2 * DAMPING_RATIO * math.sqrt(KP[j] * inertia[j]) for j in ACTUATED_JOINTS}
+
+
+def actuator_cfgs() -> tuple[BuiltinPositionActuatorCfg, ...]:
+  """One MuJoCo <position> actuator per joint (kv differs per joint)."""
+  kv = damping_gains()
+  return tuple(
+    BuiltinPositionActuatorCfg(
+      target_names_expr=(j,),
+      stiffness=KP[j],
+      damping=kv[j],
+      effort_limit=EFFORT_LIMIT[j],
+      armature=ARMATURE,
+    )
+    for j in ACTUATED_JOINTS
+  )
+
+
+def get_r1pro_robot_cfg() -> EntityCfg:
+  return EntityCfg(
+    init_state=EntityCfg.InitialStateCfg(
+      joint_pos=dict(DEFAULT_JOINT_POS), joint_vel={".*": 0.0}
+    ),
+    spec_fn=mjcf.get_spec,
+    articulation=EntityArticulationInfoCfg(
+      actuators=actuator_cfgs(),
+      soft_joint_pos_limit_factor=SOFT_JOINT_LIMIT_FACTOR,
+    ),
+  )
