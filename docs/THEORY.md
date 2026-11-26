@@ -349,6 +349,11 @@ turns each target into a torque with the **PD rule**:
 - The kp term pulls the joint toward the target, like a spring.
 - The kv term resists motion, like a shock absorber. Its target velocity is 0.
 
+**The name.** PD = **proportional–derivative**. The first term is proportional to the error e = q* − q. The second
+uses the error's derivative (its rate of change): when the target is held still, de/dt = −q̇, so kv·(de/dt) = −kv·q̇.
+A **PID** controller adds a third, **integral** term (proportional to the error summed over time), which removes
+steady sag. The controllers in this project use PD only.
+
 Code:
 - mjlab's own PD function: `mjlab/src/mjlab/actuator/pd_actuator.py:21-32`, clip at `:68`;
 - our explicit version: `docs/lessons/lesson2_pd.py:83`;
