@@ -283,9 +283,12 @@ FK and IK are geometry at a single instant. They say nothing about:
 - **Getting there.** Nothing says how to move smoothly from the current q to a solution.
 
 A classical controller solves IK at every control step and adds hand-written rules for each of these. The approach
-we will build instead trains a neural network that maps (target poses, current robot state) to joint commands. The
-network is rewarded for tracking the target while the simulator enforces speed, force, gravity and collisions.
-Lesson 2 covers the first piece of that: how a joint is driven to an angle.
+we will build instead trains a neural network. Its **inputs** are the target poses and the current robot state; its
+**outputs** are joint commands (a target angle for each joint, Lesson 2). It is rewarded for tracking the target while
+the simulator enforces speed, force, gravity and collisions.
+
+The network never outputs speeds or accelerations. Those come out of the physics, as Lessons 2 and 3 show, and
+Lesson 4.2 explains why that is enough. Lesson 2 covers the first piece: how a joint is driven to an angle.
 
 ---
 
@@ -635,6 +638,30 @@ q* = q_default + s ⊙ a_t
 During training the actor is a Gaussian: a_t ~ N(μ_θ(o_t), σ²). σ is one learned number per action dimension,
 starting at 1.0 (`mjlab/src/mjlab/tasks/tracking/config/g1/rl_cfg.py:17-21`). At deployment, the mean μ_θ(o_t) is
 used.
+
+**Speed and acceleration are not outputs.** Each control step, the network outputs only the targets q*. Everything
+else follows from the loop the network sits in:
+
+1. Between two decisions, the PD rule runs at every physics step: τ = kp·(q* − q) − kv·q̇ (Lesson 2).
+2. The simulator turns those torques into accelerations, the accelerations into speeds, and the speeds into new
+   joint angles (Lesson 3).
+
+So the network controls motion indirectly. A target far from the current angle gives a large torque and a fast
+start; a target close to it gives a gentle one. The speed is the result of the sequence of targets over time.
+
+A target q* is not a prediction of where the joint will be at the next step. It is where the PD rule pulls the joint
+toward. For example, to hold an arm out against gravity, the trained network sets the target slightly above the
+angle it wants, to make up for the sag from Lesson 2.3.
+
+**How it learns this.** In training, the environment contains exactly this loop: targets → PD → physics → new state.
+The reward depends only on what actually happened to the hands. PPO therefore shapes the network to output whichever
+targets make the hands follow the commands. It has what it needs in its inputs: the joints' current speeds (4.3) and,
+in Taku's design, how fast the targets themselves are moving (Lesson 5). Penalties such as the action-change term
+(4.5) keep the targets from jumping around.
+
+One consequence: the network learns the specific loop it was trained in, with its gains, torque limits and delays.
+If the real robot's loop differs, the learned targets are wrong for it. That is why Lesson 6 is about matching the
+two.
 
 ## 4.3 The observation
 
