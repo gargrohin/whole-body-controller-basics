@@ -16,9 +16,54 @@ To run that network on the R1 Pro, something must turn "put the left gripper her
 every motor on the robot, including the wheeled base and the torso. That something is the **whole-body controller**.
 We plan to train it with PPO in a physics simulator.
 
+## The big picture in 12 ideas (read this first)
+
+No math here. Each idea points to the section with the details, for when you need them.
+
+1. **Two layers.** A manipulation policy (trained on UMI demos) says where the hands should be. The whole-body
+   controller turns that into commands for every motor. (Goal above, 7.2)
+2. **A robot is a chain of joints.** Its configuration is the list of joint angles. Computing where the hand is from
+   the angles is easy, with exactly one answer: multiply one transform per joint. (1.1–1.3)
+3. **Going backwards is the hard part.** For a hand target there may be no joint solution, a few, or infinitely many.
+   The R1 Pro has more joints than a hand pose needs, so there are many ways to reach a pose, and something has to
+   pick one. (1.4)
+4. **Geometry isn't enough.** It ignores time, torque limits, gravity and collisions. That's why we need a
+   controller and not only an IK solver. (1.5)
+5. **Motors follow a spring-and-damper rule (PD).** The network outputs target angles; the PD rule turns them into
+   torques; the physics produces the actual speeds. Gravity makes joints sag a bit, and big jumps max out the
+   motors. (2.2–2.3, 4.2)
+6. **A simulator advances time in tiny steps:** forces → accelerations → new positions and speeds. Contacts are the
+   expensive part, so training models use simple collision shapes. (3.1–3.3)
+7. **GPUs run thousands of copies of the robot at once,** so PPO gets millions of samples in minutes. (3.4)
+8. **The RL setup.**
+   - Input: the targets and the robot's state.
+   - Output: joint targets.
+   - Reward: high when the hands are close to their targets, minus penalties for jerky motion and for hitting
+     limits.
+   - The critic may see extra simulator-only information. (Lesson 4)
+9. **The training targets decide what it can do.** The controller only works for commands like the ones it saw in
+   training, so how targets are sampled is the key design choice. (4.4)
+10. **Taku is this recipe on a similar robot.** It adds chest and elbow targets, and a filter that turns big target
+    jumps into smooth, feasible motion. Its reward is not public, so designing ours is the research part. (Lesson 5)
+11. **The simulator is wrong in many small ways.** So we randomize those things, add sensor noise, and give the
+    policy its recent history. We test in a second simulator before the real robot. (Lesson 6)
+12. **The same recipe trains walking robots (locomotion).** Deformable objects, in-context learning and pre-trained
+    robot models live mostly in the policy layer above. The controller is what lets one such policy run on
+    different bodies. (Lesson 7)
+
+**On a first pass, skip:**
+- the formulas in 1.3;
+- 2.4 (simulation stability);
+- the equations in 3.1–3.3;
+- the tables in 5.3–5.6.
+
+They matter when building, not for following the papers. **For the ML side, Lessons 4 and 5 matter most.** After
+them, read Rudin et al. 2021, then 2609.18930 (reading list below).
+
 ## Lesson plan
 
-All seven lessons are written below. Read them in order: each lesson only uses terms defined in earlier ones.
+All seven lessons are written below. Each lesson only uses terms defined in earlier ones. Short on time: the 12 ideas
+above, then Lessons 4 and 5.
 
 | # | Topic | Script |
 |---|---|---|
