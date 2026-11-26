@@ -151,6 +151,8 @@ gripper the path has 13 joints: the 4 torso joints, 7 arm joints, and 2 fixed jo
 
 1. A **fixed offset** T_origin,k from the parent link's frame to the joint's frame, read from the URDF's
    `<origin xyz="…" rpy="…">`: rotation R_rpy(r, p, y) = R_z(y) R_y(p) R_x(r), position xyz.
+   Here r, p, y are three angles in radians: **roll** r (turn about the x axis), **pitch** p (about y) and **yaw** y
+   (about z). The rotation is: roll first, then pitch, then yaw, each about the parent frame's fixed axes.
 2. The **joint's own motion** T_motion,k(q_k):
    - revolute: rotation by angle q_k about the joint axis a_k (a unit vector from `<axis>`), no translation;
    - prismatic: no rotation, translation a_k · q_k;
