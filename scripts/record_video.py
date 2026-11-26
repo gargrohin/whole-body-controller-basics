@@ -1,5 +1,7 @@
 """Record a headless video of one environment: the default pose (zero actions) or a trained
-policy. Target frames are drawn as axes (red x, green y, blue z) at each commanded hand pose.
+policy. Runs the env on the GPU, saves the joint trajectory and targets (<out>.npz), then
+renders them with scripts/render_trajectory.py in a separate process (EGL rendering inside
+the MuJoCo Warp process aborted on this machine). Target frames are drawn as axes.
 
 usage (from r1pro-wbc/, on a claimed GPU):
   MUJOCO_GL=egl CUDA_VISIBLE_DEVICES=3 mjlab/.venv/bin/python scripts/record_video.py \
@@ -14,7 +16,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import mediapy  # noqa: E402
+import subprocess  # noqa: E402
+
+import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
 from mjlab.envs import ManagerBasedRlEnv  # noqa: E402
@@ -22,6 +26,7 @@ from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper  # noqa: E402
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg  # noqa: E402
 
 import r1pro_wbc  # noqa: E402
+import r1pro_wbc.robot  # noqa: E402
 
 
 def main():
@@ -36,8 +41,7 @@ def main():
   cfg = load_env_cfg(task, play=True)
   cfg.scene.num_envs = 1
   cfg.seed = args.seed
-  cfg.viewer.width, cfg.viewer.height = 640, 480
-  env = ManagerBasedRlEnv(cfg, device="cuda:0", render_mode="rgb_array")
+  env = ManagerBasedRlEnv(cfg, device="cuda:0")
   wrapped = RslRlVecEnvWrapper(env)
 
   if args.checkpoint:
@@ -49,19 +53,29 @@ def main():
 
   obs = wrapped.get_observations()
   cmd = env.command_manager.get_term("hand_pose")
-  frames, errs = [], []
+  robot = env.scene["robot"]
+  jids, _ = robot.find_joints(r1pro_wbc.robot.ACTUATED_JOINTS, preserve_order=True)
+  qs, tp, tq, errs = [], [], [], []
   for _ in range(int(args.seconds / env.step_dt)):
     with torch.no_grad():
       act = policy(obs) if policy else torch.zeros(1, env.action_manager.total_action_dim,
                                                    device="cuda:0")
     obs, _, _, _ = wrapped.step(act)
-    frames.append(env.render())
+    qs.append(robot.data.joint_pos[0, jids].cpu().numpy())
+    tp.append(cmd.ref_pos_b[0].cpu().numpy())
+    tq.append(cmd.ref_quat_b[0].cpu().numpy())
     errs.append(cmd.metrics["hand_pos_error_cm"].item())
-  Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-  mediapy.write_video(args.out, frames, fps=round(1 / env.step_dt))
-  print(f"wrote {args.out} ({len(frames)} frames); hand position error: "
-        f"mean {sum(errs) / len(errs):.1f} cm, last 1 s {sum(errs[-100:]) / 100:.1f} cm")
+  out = Path(args.out)
+  out.parent.mkdir(parents=True, exist_ok=True)
+  traj = out.with_suffix(".npz")
+  np.savez(traj, joint_pos=np.array(qs), target_pos=np.array(tp), target_quat=np.array(tq),
+           hand_pos_error_cm=np.array(errs), fps=round(1 / env.step_dt))
+  e = np.array(errs)
+  print(f"saved {traj}; hand position error: mean {e.mean():.1f} cm, "
+        f"median {np.median(e):.1f} cm, min {e.min():.1f} cm", flush=True)
   env.close()
+  render = Path(__file__).resolve().parent / "render_trajectory.py"
+  subprocess.run([sys.executable, str(render), str(traj), str(out)], check=True)
 
 
 if __name__ == "__main__":

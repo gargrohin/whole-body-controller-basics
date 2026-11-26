@@ -125,3 +125,38 @@ Agreed in principle; each step still gets approved individually.
     - open question: what the real R1 Pro low-level interface accepts (joint position targets with our gains at
       100 Hz? base twist?) — check Galaxea's SDK before fixing the action space.
   - Next: answer the user's follow-ups by editing THEORY.md.
+- 2026-11-26 (build agent, Stage 1 barebones; details in the Build section and `docs/BUILD_NOTES.md`):
+  - Built the fixed-base training model, the task `R1Pro-HandPose-FixedBase`, CPU and GPU tests, and ran two short
+    smoke trainings on GPU 3 (~35 min GPU in total, including env tests, a video-crash debug and videos).
+  - CPU tests all pass: 0 contacts at q=0 and default pose; default pose held (max error 19 mrad); the 20 hardest
+    bank targets held (torso error <= 37 mrad, peak torque <= 84%); 69.5k CPU steps/s (was 8.3k with meshes).
+  - GPU: 273k env steps/s (546k physics steps/s) at 4096 envs with random actions; ~0.61 s per PPO iteration.
+  - Smoke training, 500 iterations x 4096 envs: mean reward -0.24 -> 5.2; episode-mean hand error 107 -> 86 cm and
+    127 -> 84 deg. Learning, far from good; the first run with narrow reward kernels did not learn (see notes).
+  - Videos in `outputs/r1pro_wbc/videos/` (default pose; 500-iteration policy: hand error mean 64 cm).
+  - Open questions for the user: target workspace (bank covers all around the robot, 54% behind the base origin),
+    torso gains vs the real robot's interface, real armature/gripper travel, longer training budget.
+
+## Build
+Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NOTES.md`.
+
+- Package `r1pro_wbc/`: `mjcf.py` (URDF -> training MJCF), `robot.py` (motors, gains, default pose),
+  `targets.py` (FK target bank), `hand_pose_command.py`, `mdp.py`, `env_cfg.py` (reward weights in
+  `REWARD_WEIGHTS`), `rl_cfg.py`, `__init__.py` (registers `R1Pro-HandPose-FixedBase`).
+- `scripts/train.py` imports `r1pro_wbc` then calls mjlab's `train` (no install into mjlab's venv; the alternative is
+  a `mjlab.tasks` entry point). `scripts/record_video.py` for headless videos. Tests in `tests/`.
+- Run from `r1pro-wbc/` with `mjlab/.venv/bin/python` (equivalent to `uv run --no-sync` in `mjlab/`). Training logs:
+  `logs/rsl_rl/r1pro_hand_pose_fixed_base/`; wandb project `r1pro-wbc` on the company wandb server (this machine is
+  logged in). Generated MJCF, target bank, test logs and videos: `outputs/r1pro_wbc/`.
+- Model: 18 joints (chassis and finger joints removed), 34 primitive collision shapes in 4 contact groups
+  (base/torso/left/right), 9 excluded neighbor pairs, end-effector sites 0.10 m along -z of the gripper links.
+- Motors: position actuators, URDF torque limits, armature 0.01 (stand-in), kp arms 400/400/400/250/60/60/60 (Taku),
+  torso 2000/2000/2000/400, kv = 2*sqrt(kp*I) with I the joint inertia at the default pose.
+- Gotchas found:
+  - tyro (mjlab's CLI) rejects int values in float config fields: gains must be floats.
+  - rsl_rl 5.5 with the wandb logger prints no per-iteration text; read the tfevents file in the run dir or wandb.
+  - MuJoCo Warp prints many "iterations/linesearch limit reached" warnings during training (solver 10/20 iterations,
+    as in mjlab's G1 tasks); not investigated yet.
+  - In mjlab the fixed base hangs from a mocap body, so base_link's weld body is the mocap body, not the world.
+  - EGL rendering inside the MuJoCo Warp process (mjlab `render_mode="rgb_array"`) aborts in mjr_readPixels;
+    `scripts/record_video.py` saves the trajectory and renders it in a separate plain-MuJoCo process.
