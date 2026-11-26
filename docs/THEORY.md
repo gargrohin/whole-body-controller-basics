@@ -188,25 +188,12 @@ so it depends on 3 (base) + 4 (torso) + 7 (arm) = 14 numbers.
 **Inverse kinematics (IK):** given a target pose T* = (R*, p*), find q with f(q) = T*. Write f(q) = (R(q), p(q)).
 The number of unknowns is the number of joints in the chain.
 
-**Where the 6 equations come from.** f(q) = T* is one 4×4 matrix equation. Its bottom row is (0, 0, 0, 1) on both
-sides, so it says nothing. That leaves 12 entries to match: the 3 of p and the 9 of R. Only 6 of them are independent.
+**Where the 6 equations come from.** Matching a pose means matching its position and its orientation.
 
-- **Position: 3 equations.** p(q) = p*, i.e. p_x(q) = p*_x, p_y(q) = p*_y, p_z(q) = p*_z.
-- **Orientation: 3 equations, not 9.** Both R(q) and R* are rotation matrices, so their 9 entries are already tied
-  together by RᵀR = I (Lesson 1.2). Count what is left to match, column by column. Write R = [x̂ ŷ ẑ] (its three
-  columns, the hand's axes).
-  - Matching x̂ to x̂*: 3 entries, but both have length 1, so once two entries match the third is fixed (up to its
-    sign). **2 equations.**
-  - Matching ŷ to ŷ*: ŷ must have length 1 and be perpendicular to x̂, which leaves it one free angle (it can only
-    turn around x̂). **1 equation.**
-  - Matching ẑ to ẑ*: ẑ = x̂ × ŷ is already fixed. **0 equations.**
-
-  Total 2 + 1 + 0 = 3. The 6 remaining entry-equations hold automatically once these 3 do.
-
-A convenient way to write the 3 orientation equations is through the leftover rotation R* R(q)ᵀ, the rotation still
-needed to turn the hand from where it is to the target. Write it as a vector: its rotation axis times its angle in
-radians. The 3 equations say this vector is 0. This is the orientation part of the error vector e ∈ ℝ⁶ in (c) below
-(code: `lesson1_kinematics.py:146-150`). Position (3) + orientation (3) = 6 equations.
+- **Position: 3 equations.** The hand's x, y and z must equal the target's.
+- **Orientation: 3 equations.** A rotation matrix has 9 entries, but they are tied together (its columns are
+  perpendicular unit vectors, Lesson 1.2), so a rotation has only 3 free numbers. Think of them as: which way the
+  gripper points (2 angles) and how far it is rolled around that direction (1 angle). Matching those 3 is enough.
 
 So with n joints, IK is 6 equations in n unknowns. Four different things can happen.
 
@@ -263,43 +250,25 @@ repeats 500 times:
 
 Because the search started elsewhere, it settled on a different member of the family.
 
-**(d) Fewer joints than equations: usually no solution.** With n < 6 single-dof joints, the hand can only reach an
-n-dimensional set of poses, inside the 6-dimensional space of all poses. A pose picked without regard to the robot
-almost never lies in that set, so there is usually no solution. It has one only if the target happens to be a pose
-this arm can make, for example a pose computed by FK of this same arm.
+**(d) Fewer joints than equations: usually no solution.** With fewer than 6 joints, the hand can reach only a limited
+set of poses. A target chosen without regard to the arm is almost never one of them, so usually there is no solution.
+There is one only when the target happens to be a pose this arm can make.
 
-Example (computed, the 2-joint arm from (a)). Ask for the hand's position (x, y) **and** its angle in the plane,
-φ = θ1 + θ2: 3 equations, 2 unknowns. For (x, y) = (0.30, 0.25), the only two solutions of the position equations give
-(`lesson1_kinematics.py:133-134`):
+Example: the flat 2-joint arm from (a) can put its hand at a given point in only two ways (elbow one way or the other).
+So at that point the hand can face only two directions. Ask for the point plus any other direction, and there is no
+solution.
 
-| solution | θ1 + θ2 |
-|---|---|
-| elbow one way | 1.6183 rad |
-| elbow the other way | −0.2288 rad |
+This is why following a full gripper pose (what a UMI policy outputs) needs at least 6 joints.
 
-So of all hand angles at that point, exactly two are possible. A target of (0.30, 0.25) with any other angle, say
-φ = 0, has no solution.
-
-This is why a 6-DoF gripper target (what a UMI policy outputs) needs at least 6 joints in the chain. With fewer,
-some position-and-orientation combinations are always out of reach. When an arm has fewer than 6 joints, one asks
-for fewer things (e.g. position only: 3 equations).
-
-**The counting rule.** For n unknowns and m equations (m = 6 for a full pose):
+**The counting rule** (unknowns = joints, equations = 6 for a full pose):
 
 | | what usually happens |
 |---|---|
-| n < m | no solution, except for special targets the arm happens to reach (d) |
-| n = m | a finite number of separate solutions, or none (a), (b) |
-| n > m | a family of solutions with n − m free parameters, or none (c) |
+| fewer joints than equations | no solution, except for special targets |
+| as many joints as equations | a few separate solutions, or none |
+| more joints than equations | a whole family of solutions, or none |
 
-"Usually" matters: counting is a necessary condition, not a sufficient one. Even with n ≥ 6 there is no solution if
-the target is out of reach or beyond joint limits (b). The count also changes at special configurations, such as a
-fully stretched arm, where some joint motions stop moving the hand in independent directions.
-
-**For the whole body.** With the base and torso included, one hand has 14 unknowns and 6 equations, so 8 numbers are
-left free. For both hands: 3 (base) + 4 (torso) + 7 + 7 (arms) = 21 unknowns for 12 equations, leaving 9 free. Some
-rule has to pick one answer among all of these, for example "keep the torso upright" or "move the base only when the
-arm can't reach". This is one reason the Taku controller is also told where the chest and elbows should be (Lesson 5).
+"Usually", because a target can still be out of reach or beyond joint limits, whatever the count.
 
 ## 1.5 What kinematics leaves out
 
