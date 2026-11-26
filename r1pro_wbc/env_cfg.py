@@ -33,11 +33,15 @@ RESAMPLE_TIME_S = (2.5, 4.0)
 
 # Reward terms in one place: name -> (weight, std or None). The tracking terms are
 # exp(-error^2 / std^2) kernels (THEORY.md 4.5): the coarse one gives a signal from far away,
-# the fine one pushes toward precision.
+# the fine one pushes toward precision. The coarse widths are set by how far targets start:
+# a fresh target is on average ~1.1 m and ~125 degrees away from the hand, and a kernel only
+# gives a usable gradient for errors up to about 1.5 std (a first try with 0.3 m / 0.4 rad
+# gave exp(-14) at the start and the hand errors did not improve in 290 iterations).
 REWARD_WEIGHTS = {
-  "hand_pos_coarse": (1.0, 0.30),  # m
-  "hand_pos_fine": (1.0, 0.05),  # m
-  "hand_ori": (1.0, 0.40),  # rad
+  "hand_pos_coarse": (1.0, 1.0),  # m
+  "hand_pos_fine": (1.0, 0.10),  # m
+  "hand_ori_coarse": (0.5, 1.5),  # rad
+  "hand_ori_fine": (0.5, 0.40),  # rad
   "action_rate": (-0.05, None),  # sum over joints of (a_t - a_{t-1})^2
   "joint_limits": (-10.0, None),  # rad beyond the soft limits (90% of range)
   "self_collision": (-5.0, None),  # physics steps with a robot-robot contact force > 10 N
@@ -114,9 +118,13 @@ def r1pro_hand_pose_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
       func=mdp.hand_position_exp, weight=w["hand_pos_fine"][0],
       params={**cmd, "std": w["hand_pos_fine"][1]},
     ),
-    "hand_ori": RewardTermCfg(
-      func=mdp.hand_orientation_exp, weight=w["hand_ori"][0],
-      params={**cmd, "std": w["hand_ori"][1]},
+    "hand_ori_coarse": RewardTermCfg(
+      func=mdp.hand_orientation_exp, weight=w["hand_ori_coarse"][0],
+      params={**cmd, "std": w["hand_ori_coarse"][1]},
+    ),
+    "hand_ori_fine": RewardTermCfg(
+      func=mdp.hand_orientation_exp, weight=w["hand_ori_fine"][0],
+      params={**cmd, "std": w["hand_ori_fine"][1]},
     ),
     "action_rate": RewardTermCfg(func=envs_mdp.action_rate_l2, weight=w["action_rate"][0]),
     "joint_limits": RewardTermCfg(

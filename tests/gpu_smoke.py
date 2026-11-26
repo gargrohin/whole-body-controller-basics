@@ -19,6 +19,8 @@ import torch  # noqa: E402
 from mjlab.envs import ManagerBasedRlEnv  # noqa: E402
 
 import r1pro_wbc  # noqa: E402,F401
+import r1pro_wbc.robot  # noqa: E402
+from r1pro_wbc import targets  # noqa: E402
 from mjlab.tasks.registry import load_env_cfg  # noqa: E402
 
 
@@ -39,6 +41,24 @@ def main():
     print(f"obs[{k}]: {tuple(v.shape)}")
   na = env.action_manager.total_action_dim
   print(f"action dim {na}, step dt {env.step_dt} s, episode {env.max_episode_length} steps")
+
+  # Frame check: put every robot at a bank configuration and command that bank target. The
+  # hand error must then be ~0, which checks joint order, the base frame and the site.
+  cmd = env.command_manager.get_term("hand_pose")
+  robot = env.scene["robot"]
+  bank = targets.load_bank()
+  idx = torch.arange(args.num_envs) % len(bank["joint_pos"])
+  jids, _ = robot.find_joints(r1pro_wbc.robot.ACTUATED_JOINTS, preserve_order=True)
+  q = torch.zeros(args.num_envs, len(robot.joint_names), device=env.device)
+  q[:, jids] = torch.tensor(bank["joint_pos"][idx], device=env.device)
+  robot.write_joint_state_to_sim(q, torch.zeros_like(q))
+  env.sim.forward()
+  cmd.ref_pos_b[:] = torch.tensor(bank["pos"][idx], device=env.device)
+  cmd.ref_quat_b[:] = torch.tensor(bank["quat"][idx], device=env.device)
+  pe, oe = cmd.errors()
+  print(f"frame check: robot at bank config, target = its FK: max error {pe.max().item() * 1000:.3f} mm, "
+        f"{torch.rad2deg(oe.max()).item():.4f} deg")
+  obs, _ = env.reset()
 
   def run(n, std):
     nan = 0
