@@ -31,7 +31,7 @@ from r1pro_wbc import mjcf, robot
 
 BANK_SIZE = 100_000
 SEED = 0
-GRAVITY_TORQUE_FRACTION = 0.8
+GRAVITY_TORQUE_FRACTION = 0.6  # with torso kp=2000, see robot.py
 MAX_CHEST_TILT_DEG = 60.0
 MIN_HAND_HEIGHT = 0.10  # m
 

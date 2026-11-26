@@ -27,7 +27,7 @@ EFFORT_LIMIT = {
   **{
     f"{s}_arm_joint{i}": e
     for s in ("left", "right")
-    for i, e in zip(range(1, 8), (55, 55, 25, 25, 18, 18, 18))
+    for i, e in zip(range(1, 8), (55.0, 55.0, 25.0, 25.0, 18.0, 18.0, 18.0))
   },
 }
 
@@ -37,18 +37,20 @@ EFFORT_LIMIT = {
 ARMATURE = 0.01
 
 # Stiffness kp, N*m/rad. Arms: the Taku controller's values (THEORY.md 5.5).
-# Torso: lower than Taku's 4000-8000 because the R1 Pro torso motors are limited to 100 N*m
-# (THEORY.md 2.3: with kp=4000 an error of 0.025 rad already saturates the motor). With
-# kp=1000 the motor saturates at 0.1 rad of error, and gravity (at most 80 N*m on the
-# sampled targets, see targets.py) sags the torso by at most 0.08 rad, which the policy can
-# learn to correct by aiming beyond the target.
+# Torso joints 1-3: 2000, lower than Taku's 4000-8000 because the R1 Pro torso motors are
+# limited to 100 N*m (THEORY.md 2.3: with kp=4000 an error of 0.025 rad already saturates the
+# motor; with 2000 it takes 0.05 rad). Checked on CPU (tests/test_model_cpu.py and BUILD_NOTES):
+# with kp=1000 the torso collapsed on bank poses that need 60-80 N*m against gravity (the sag
+# moves the chest forward, gravity's torque grows, the motor saturates); with kp=2000 and
+# targets limited to 60 N*m of gravity torque (targets.py) every tested pose is held within
+# about 0.04 rad.
 KP = {
-  **{j: 1000.0 for j in TORSO_JOINTS[:3]},
+  **{j: 2000.0 for j in TORSO_JOINTS[:3]},
   "torso_joint4": 400.0,  # yaw: carries no gravity load
   **{
     f"{s}_arm_joint{i}": kp
     for s in ("left", "right")
-    for i, kp in zip(range(1, 8), (400, 400, 400, 250, 60, 60, 60))
+    for i, kp in zip(range(1, 8), (400.0, 400.0, 400.0, 250.0, 60.0, 60.0, 60.0))
   },
 }
 
@@ -119,9 +121,9 @@ def actuator_cfgs() -> tuple[BuiltinPositionActuatorCfg, ...]:
   return tuple(
     BuiltinPositionActuatorCfg(
       target_names_expr=(j,),
-      stiffness=KP[j],
-      damping=kv[j],
-      effort_limit=EFFORT_LIMIT[j],
+      stiffness=float(KP[j]),
+      damping=float(kv[j]),
+      effort_limit=float(EFFORT_LIMIT[j]),
       armature=ARMATURE,
     )
     for j in ACTUATED_JOINTS

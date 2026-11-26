@@ -1,0 +1,189 @@
+"""Environment config: R1 Pro, fixed base, track target poses of both grippers.
+
+Physics 200 Hz (dt 0.005 s), policy 100 Hz (decimation 2), like the Taku controller.
+"""
+
+from __future__ import annotations
+
+from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.envs import mdp as envs_mdp
+from mjlab.envs.mdp.actions import JointPositionActionCfg
+from mjlab.managers.event_manager import EventTermCfg
+from mjlab.managers.metrics_manager import MetricsTermCfg
+from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
+from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.managers.termination_manager import TerminationTermCfg
+from mjlab.scene import SceneCfg
+from mjlab.sensor import ContactMatch, ContactSensorCfg
+from mjlab.sim import MujocoCfg, SimulationCfg
+from mjlab.tasks.velocity import mdp as velocity_mdp
+from mjlab.terrains import TerrainEntityCfg
+from mjlab.utils.noise import UniformNoiseCfg as Unoise
+from mjlab.viewer import ViewerConfig
+
+from r1pro_wbc import mdp, robot
+from r1pro_wbc.hand_pose_command import HandPoseCommandCfg
+
+PHYSICS_DT = 0.005
+DECIMATION = 2
+EPISODE_LENGTH_S = 12.0
+# A new target pair every 2.5-4 s, without resetting the robot.
+RESAMPLE_TIME_S = (2.5, 4.0)
+
+# Reward terms in one place: name -> (weight, std or None). The tracking terms are
+# exp(-error^2 / std^2) kernels (THEORY.md 4.5): the coarse one gives a signal from far away,
+# the fine one pushes toward precision.
+REWARD_WEIGHTS = {
+  "hand_pos_coarse": (1.0, 0.30),  # m
+  "hand_pos_fine": (1.0, 0.05),  # m
+  "hand_ori": (1.0, 0.40),  # rad
+  "action_rate": (-0.05, None),  # sum over joints of (a_t - a_{t-1})^2
+  "joint_limits": (-10.0, None),  # rad beyond the soft limits (90% of range)
+  "self_collision": (-5.0, None),  # physics steps with a robot-robot contact force > 10 N
+  "torque": (-1e-5, None),  # sum of squared motor torques, N^2*m^2
+}
+
+COMMAND = "hand_pose"
+
+
+def r1pro_hand_pose_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  cmd = {"command_name": COMMAND}
+
+  actor_terms = {
+    "command": ObservationTermCfg(func=envs_mdp.generated_commands, params=cmd),
+    "hand_pose": ObservationTermCfg(func=mdp.hand_pose_b, params=cmd),
+    "joint_pos": ObservationTermCfg(
+      func=envs_mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01)
+    ),
+    "joint_vel": ObservationTermCfg(
+      func=envs_mdp.joint_vel_rel, noise=Unoise(n_min=-0.5, n_max=0.5)
+    ),
+    "actions": ObservationTermCfg(func=envs_mdp.last_action),
+  }
+  # Critic: the same without noise, plus the motor torques (as a fraction of their limit).
+  critic_terms = {
+    **{k: ObservationTermCfg(func=v.func, params=v.params) for k, v in actor_terms.items()},
+    "torque": ObservationTermCfg(func=mdp.actuator_torque_fraction),
+  }
+  observations = {
+    "actor": ObservationGroupCfg(actor_terms, enable_corruption=not play),
+    "critic": ObservationGroupCfg(critic_terms, enable_corruption=False),
+  }
+
+  actions = {
+    "joint_pos": JointPositionActionCfg(
+      entity_name="robot",
+      actuator_names=robot.ACTUATED_JOINTS,
+      scale=robot.ACTION_SCALE,
+      use_default_offset=True,
+    )
+  }
+
+  commands = {
+    COMMAND: HandPoseCommandCfg(
+      entity_name="robot", resampling_time_range=RESAMPLE_TIME_S, debug_vis=True
+    )
+  }
+
+  events = {
+    # Places each fixed-base robot at its environment origin.
+    "reset_base": EventTermCfg(
+      func=envs_mdp.reset_root_state_uniform,
+      mode="reset",
+      params={"pose_range": {}, "velocity_range": {}},
+    ),
+    "reset_joints": EventTermCfg(
+      func=envs_mdp.reset_joints_by_offset,
+      mode="reset",
+      params={
+        "position_range": (-0.1, 0.1),
+        "velocity_range": (0.0, 0.0),
+        "asset_cfg": SceneEntityCfg("robot", joint_names=(".*",)),
+      },
+    ),
+  }
+
+  w = REWARD_WEIGHTS
+  rewards = {
+    "hand_pos_coarse": RewardTermCfg(
+      func=mdp.hand_position_exp, weight=w["hand_pos_coarse"][0],
+      params={**cmd, "std": w["hand_pos_coarse"][1]},
+    ),
+    "hand_pos_fine": RewardTermCfg(
+      func=mdp.hand_position_exp, weight=w["hand_pos_fine"][0],
+      params={**cmd, "std": w["hand_pos_fine"][1]},
+    ),
+    "hand_ori": RewardTermCfg(
+      func=mdp.hand_orientation_exp, weight=w["hand_ori"][0],
+      params={**cmd, "std": w["hand_ori"][1]},
+    ),
+    "action_rate": RewardTermCfg(func=envs_mdp.action_rate_l2, weight=w["action_rate"][0]),
+    "joint_limits": RewardTermCfg(
+      func=envs_mdp.joint_pos_limits, weight=w["joint_limits"][0],
+      params={"asset_cfg": SceneEntityCfg("robot", joint_names=(".*",))},
+    ),
+    "self_collision": RewardTermCfg(
+      func=velocity_mdp.self_collision_cost, weight=w["self_collision"][0],
+      params={"sensor_name": "self_collision", "force_threshold": 10.0},
+    ),
+    "torque": RewardTermCfg(func=envs_mdp.joint_torques_l2, weight=w["torque"][0]),
+  }
+
+  # Contacts between any two robot geoms (the collision shapes only allow the pairs chosen
+  # in mjcf.py). history_length = decimation, so contacts in either physics step count.
+  self_collision = ContactSensorCfg(
+    name="self_collision",
+    primary=ContactMatch(mode="subtree", pattern="base_link", entity="robot"),
+    secondary=ContactMatch(mode="subtree", pattern="base_link", entity="robot"),
+    fields=("found", "force"),
+    reduce="none",
+    num_slots=1,
+    history_length=DECIMATION,
+  )
+
+  terminations = {
+    "time_out": TerminationTermCfg(func=envs_mdp.time_out, time_out=True),
+  }
+
+  metrics = {
+    "hand_pos_error_cm": MetricsTermCfg(func=mdp.hand_position_error_cm, params=cmd),
+    "hand_ori_error_deg": MetricsTermCfg(func=mdp.hand_orientation_error_deg, params=cmd),
+  }
+
+  cfg = ManagerBasedRlEnvCfg(
+    scene=SceneCfg(
+      terrain=TerrainEntityCfg(terrain_type="plane"),
+      entities={"robot": robot.get_r1pro_robot_cfg()},
+      sensors=(self_collision,),
+      num_envs=1,
+      env_spacing=2.0,
+    ),
+    observations=observations,
+    actions=actions,
+    commands=commands,
+    events=events,
+    rewards=rewards,
+    terminations=terminations,
+    metrics=metrics,
+    viewer=ViewerConfig(
+      origin_type=ViewerConfig.OriginType.ASSET_BODY,
+      entity_name="robot",
+      body_name="torso_link4",
+      distance=2.6,
+      elevation=-15.0,
+      azimuth=140.0,
+    ),
+    sim=SimulationCfg(
+      nconmax=32,
+      njmax=160,
+      mujoco=MujocoCfg(timestep=PHYSICS_DT, iterations=10, ls_iterations=20),
+    ),
+    decimation=DECIMATION,
+    episode_length_s=EPISODE_LENGTH_S,
+  )
+
+  if play:
+    cfg.episode_length_s = int(1e9)
+    cfg.events["reset_joints"].params["position_range"] = (0.0, 0.0)
+  return cfg
