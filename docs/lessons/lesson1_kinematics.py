@@ -130,7 +130,8 @@ for sign in (+1, -1):
     t2 = sign * np.arccos(c2)
     t1 = np.arctan2(y, x) - np.arctan2(L2 * np.sin(t2), L1 + L2 * np.cos(t2))
     px, py = L1 * np.cos(t1) + L2 * np.cos(t1 + t2), L1 * np.sin(t1) + L2 * np.sin(t1 + t2)
-    print(f"    solution: theta1 = {t1:.4f} rad, theta2 = {t2:.4f} rad -> FK gives ({px:.4f}, {py:.4f})")
+    print(f"    solution: theta1 = {t1:.4f} rad, theta2 = {t2:.4f} rad -> FK gives ({px:.4f}, {py:.4f}), "
+          f"hand angle theta1 + theta2 = {t1 + t2:.4f} rad")
 far = L1 + L2 + 0.1
 print(f"[3] target at distance {far:.4f} m: cos(theta2) = {(far**2 - L1**2 - L2**2) / (2 * L1 * L2):.4f} (> 1: no solution)")
 

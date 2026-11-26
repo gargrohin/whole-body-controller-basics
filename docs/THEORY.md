@@ -185,11 +185,32 @@ so it depends on 3 (base) + 4 (torso) + 7 (arm) = 14 numbers.
 
 ## 1.4 Inverse kinematics: from a target pose to q
 
-**Inverse kinematics (IK):** given a target pose T*, find q with f(q) = T*. Matching a pose is 6 equations (3
-position, 3 orientation). The number of unknowns is the number of joints in the chain. Three different things can
-happen.
+**Inverse kinematics (IK):** given a target pose T* = (R*, p*), find q with f(q) = T*. Write f(q) = (R(q), p(q)).
+The number of unknowns is the number of joints in the chain.
 
-**(a) Several separate solutions.** Take a flat 2-joint arm: link lengths L1, L2 and joint angles θ1, θ2, with the
+**Where the 6 equations come from.** f(q) = T* is one 4×4 matrix equation. Its bottom row is (0, 0, 0, 1) on both
+sides, so it says nothing. That leaves 12 entries to match: the 3 of p and the 9 of R. Only 6 of them are independent.
+
+- **Position: 3 equations.** p(q) = p*, i.e. p_x(q) = p*_x, p_y(q) = p*_y, p_z(q) = p*_z.
+- **Orientation: 3 equations, not 9.** Both R(q) and R* are rotation matrices, so their 9 entries are already tied
+  together by RᵀR = I (Lesson 1.2). Count what is left to match, column by column. Write R = [x̂ ŷ ẑ] (its three
+  columns, the hand's axes).
+  - Matching x̂ to x̂*: 3 entries, but both have length 1, so once two entries match the third is fixed (up to its
+    sign). **2 equations.**
+  - Matching ŷ to ŷ*: ŷ must have length 1 and be perpendicular to x̂, which leaves it one free angle (it can only
+    turn around x̂). **1 equation.**
+  - Matching ẑ to ẑ*: ẑ = x̂ × ŷ is already fixed. **0 equations.**
+
+  Total 2 + 1 + 0 = 3. The 6 remaining entry-equations hold automatically once these 3 do.
+
+A convenient way to write the 3 orientation equations is through the leftover rotation R* R(q)ᵀ, the rotation still
+needed to turn the hand from where it is to the target. Write it as a vector: its rotation axis times its angle in
+radians. The 3 equations say this vector is 0. This is the orientation part of the error vector e ∈ ℝ⁶ in (c) below
+(code: `lesson1_kinematics.py:146-150`). Position (3) + orientation (3) = 6 equations.
+
+So with n joints, IK is 6 equations in n unknowns. Four different things can happen.
+
+**(a) Several separate solutions (n = m).** Take a flat 2-joint arm: link lengths L1, L2 and joint angles θ1, θ2, with the
 target being a point (x, y). That is 2 equations and 2 unknowns. I took the lengths from the R1 Pro left arm:
 
 - L1 = 0.3130 m (shoulder joint 2 to elbow joint 4);
@@ -209,12 +230,12 @@ For the target (0.30, 0.25): cos θ2 = −0.0964, so θ2 = ±1.6673 rad. The two
 | elbow one way | −0.0491 | +1.6673 | (0.3000, 0.2500) |
 | elbow the other way | 1.4385 | −1.6673 | (0.3000, 0.2500) |
 
-(code: `lesson1_kinematics.py:127-133`)
+(code: `lesson1_kinematics.py:127-134`)
 
-**(b) No solution.** If the target is farther than L1 + L2 = 0.5786 m, then cos θ2 > 1. For example, a target at
+**(b) No solution (out of reach).** If the target is farther than L1 + L2 = 0.5786 m, then cos θ2 > 1. For example, a target at
 0.6786 m gives cos θ2 = 1.7561. Joint limits can also rule out solutions that the geometry allows.
 
-**(c) Infinitely many solutions (redundancy).** The R1 Pro arm has 7 joints for 6 equations. One unknown is left over,
+**(c) Infinitely many solutions (n > m: redundancy).** The R1 Pro arm has 7 joints for 6 equations. One unknown is left over,
 so the solutions form a one-parameter family. Physically, the elbow can swing around the line from shoulder to wrist
 while the gripper stays put.
 
@@ -230,7 +251,7 @@ Example (computed, torso fixed at 0):
 - Joint 4 itself came out unchanged (−1.2000). A likely reason, not checked: the elbow angle alone sets the
   shoulder-to-wrist distance, and the gripper pose fixes that distance.
 
-How q_b was found (code: `lesson1_kinematics.py:139-155`). The search starts at q_a with joint 3 moved by +1 rad, then
+How q_b was found (code: `lesson1_kinematics.py:140-156`). The search starts at q_a with joint 3 moved by +1 rad, then
 repeats 500 times:
 
 1. Compute the pose error e ∈ ℝ⁶: 3 numbers for position (target minus current) and 3 for orientation (the axis of
@@ -241,6 +262,39 @@ repeats 500 times:
    the error; λ keeps the step bounded when J is close to singular. Then clip q to the joint limits.
 
 Because the search started elsewhere, it settled on a different member of the family.
+
+**(d) Fewer joints than equations: usually no solution.** With n < 6 single-dof joints, the hand can only reach an
+n-dimensional set of poses, inside the 6-dimensional space of all poses. A pose picked without regard to the robot
+almost never lies in that set, so there is usually no solution. It has one only if the target happens to be a pose
+this arm can make, for example a pose computed by FK of this same arm.
+
+Example (computed, the 2-joint arm from (a)). Ask for the hand's position (x, y) **and** its angle in the plane,
+φ = θ1 + θ2: 3 equations, 2 unknowns. For (x, y) = (0.30, 0.25), the only two solutions of the position equations give
+(`lesson1_kinematics.py:133-134`):
+
+| solution | θ1 + θ2 |
+|---|---|
+| elbow one way | 1.6183 rad |
+| elbow the other way | −0.2288 rad |
+
+So of all hand angles at that point, exactly two are possible. A target of (0.30, 0.25) with any other angle, say
+φ = 0, has no solution.
+
+This is why a 6-DoF gripper target (what a UMI policy outputs) needs at least 6 joints in the chain. With fewer,
+some position-and-orientation combinations are always out of reach. When an arm has fewer than 6 joints, one asks
+for fewer things (e.g. position only: 3 equations).
+
+**The counting rule.** For n unknowns and m equations (m = 6 for a full pose):
+
+| | what usually happens |
+|---|---|
+| n < m | no solution, except for special targets the arm happens to reach (d) |
+| n = m | a finite number of separate solutions, or none (a), (b) |
+| n > m | a family of solutions with n − m free parameters, or none (c) |
+
+"Usually" matters: counting is a necessary condition, not a sufficient one. Even with n ≥ 6 there is no solution if
+the target is out of reach or beyond joint limits (b). The count also changes at special configurations, such as a
+fully stretched arm, where some joint motions stop moving the hand in independent directions.
 
 **For the whole body.** With the base and torso included, one hand has 14 unknowns and 6 equations, so 8 numbers are
 left free. For both hands: 3 (base) + 4 (torso) + 7 + 7 (arms) = 21 unknowns for 12 equations, leaving 9 free. Some
