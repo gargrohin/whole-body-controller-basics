@@ -55,7 +55,7 @@ No math here. Each idea points to the section with the details, for when you nee
 - the formulas in 1.3;
 - the tables in 5.3–5.6.
 
-The physics details behind Lessons 2 and 3 are in a separate optional file, Appendix A at the end of this doc.
+The physics details behind Lessons 2 and 3 are in Appendix A at the end of this doc (optional).
 
 They matter when building, not for following the papers. **For the ML side, Lessons 4 and 5 matter most.** After
 them, read Rudin et al. 2021, then 2609.18930 (reading list below).
