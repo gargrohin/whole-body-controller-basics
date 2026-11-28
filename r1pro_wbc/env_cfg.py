@@ -8,6 +8,7 @@ from __future__ import annotations
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs import mdp as envs_mdp
 from mjlab.envs.mdp.actions import JointPositionActionCfg
+from mjlab.managers.curriculum_manager import CurriculumTermCfg
 from mjlab.managers.event_manager import EventTermCfg
 from mjlab.managers.metrics_manager import MetricsTermCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
@@ -24,6 +25,7 @@ from mjlab.utils.noise import UniformNoiseCfg as Unoise
 from mjlab.viewer import ViewerConfig
 
 from r1pro_wbc import mdp, robot
+from r1pro_wbc.actions import RampedJointPositionActionCfg
 from r1pro_wbc.hand_pose_command import HandPoseCommandCfg
 
 PHYSICS_DT = 0.005
@@ -69,6 +71,10 @@ ROUND3_REWARDS = {
 }
 SPEED_LIMIT_FRACTION = 0.9
 
+# Round 4, run I: iterations over which the speed and velocity penalties ramp from 0 to full.
+PENALTY_RAMP_ITERATIONS = (2000, 4000)
+STEPS_PER_ITERATION = 24  # rl_cfg num_steps_per_env
+
 COMMAND = "hand_pose"
 
 
@@ -78,11 +84,15 @@ def r1pro_hand_pose_env_cfg(
   round3: bool = False,
   ref_filter: bool = False,
   collision_termination: bool = False,
+  start_ramp_s: float = 0.0,
+  penalty_curriculum: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """precise: the extra fine kernels (round 2, run D). round3: joint-speed and torso
   regularizers, stronger self-collision penalty, and the reference velocity observation.
   ref_filter: Taku-style reference filter on the targets. collision_termination: a
-  robot-robot contact above 10 N ends the episode."""
+  robot-robot contact above 10 N ends the episode. start_ramp_s: blend the joint targets from
+  the reset pose over this time (round 4). penalty_curriculum: the round-3 speed and velocity
+  penalties start at 0 and ramp in (PENALTY_RAMP_ITERATIONS, round 4)."""
   cmd = {"command_name": COMMAND}
 
   actor_terms = {
@@ -108,13 +118,16 @@ def r1pro_hand_pose_env_cfg(
     "critic": ObservationGroupCfg(critic_terms, enable_corruption=False),
   }
 
+  action_kw = dict(
+    entity_name="robot",
+    actuator_names=robot.ACTUATED_JOINTS,
+    scale=robot.ACTION_SCALE,
+    use_default_offset=True,
+  )
   actions = {
-    "joint_pos": JointPositionActionCfg(
-      entity_name="robot",
-      actuator_names=robot.ACTUATED_JOINTS,
-      scale=robot.ACTION_SCALE,
-      use_default_offset=True,
-    )
+    "joint_pos": RampedJointPositionActionCfg(**action_kw, ramp_s=start_ramp_s)
+    if start_ramp_s > 0
+    else JointPositionActionCfg(**action_kw)
   }
 
   commands = {
@@ -188,6 +201,21 @@ def r1pro_hand_pose_env_cfg(
     )
     rewards["self_collision"].weight = r3["self_collision"]
 
+  curriculum = {}
+  if penalty_curriculum:
+    # Weight 0 until iteration a, then linear to the full weight at iteration b, in steps of
+    # 100 iterations. The curriculum counts environment steps: iteration x steps per iteration.
+    a, b = PENALTY_RAMP_ITERATIONS
+    its = list(range(a, b + 1, 100))
+    for name in ("joint_speed_over_limit", "joint_vel", "torso_vel"):
+      w = ROUND3_REWARDS[name]
+      stages = [{"step": 0, "weight": 0.0}] + [
+        {"step": it * STEPS_PER_ITERATION, "weight": w * (it - a) / (b - a)} for it in its
+      ]
+      curriculum[f"ramp_{name}"] = CurriculumTermCfg(
+        func=envs_mdp.reward_curriculum, params={"reward_name": name, "stages": stages}
+      )
+
   # Contacts between any two robot geoms (the collision shapes only allow the pairs chosen
   # in mjcf.py). history_length = decimation, so contacts in either physics step count.
   self_collision = ContactSensorCfg(
@@ -229,6 +257,7 @@ def r1pro_hand_pose_env_cfg(
     rewards=rewards,
     terminations=terminations,
     metrics=metrics,
+    curriculum=curriculum,
     viewer=ViewerConfig(
       origin_type=ViewerConfig.OriginType.ASSET_BODY,
       entity_name="robot",

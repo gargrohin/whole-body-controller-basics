@@ -3,17 +3,17 @@
 from mjlab.rl import RslRlModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
 
 
-def r1pro_hand_pose_ppo_cfg() -> RslRlOnPolicyRunnerCfg:
+def r1pro_hand_pose_ppo_cfg(min_std: float | None = None) -> RslRlOnPolicyRunnerCfg:
+  """min_std: floor on the actor's action noise (round 4, run J)."""
+  dist = {"class_name": "GaussianDistribution", "init_std": 1.0, "std_type": "scalar"}
+  if min_std is not None:
+    dist["std_range"] = (min_std, 1e6)
   return RslRlOnPolicyRunnerCfg(
     actor=RslRlModelCfg(
       hidden_dims=(512, 256, 128),
       activation="elu",
       obs_normalization=True,
-      distribution_cfg={
-        "class_name": "GaussianDistribution",
-        "init_std": 1.0,
-        "std_type": "scalar",
-      },
+      distribution_cfg=dist,
     ),
     critic=RslRlModelCfg(hidden_dims=(512, 256, 128), activation="elu", obs_normalization=True),
     algorithm=RslRlPpoAlgorithmCfg(

@@ -40,3 +40,20 @@ for _task, _kw in ROUND3_TASKS.items():
     play_env_cfg=r1pro_hand_pose_env_cfg(play=True, precise=True, round3=True, **_kw),
     rl_cfg=r1pro_hand_pose_ppo_cfg(),
   )
+
+# Round 4 (runs H, I, J): F's settings (filter, speed/torso terms, -50 self-collision penalty
+# and episode end on contact) plus a 0.3 s gentle start after reset. H: warm start from round-2
+# D (scripts/warm_start.py). I: speed/velocity penalties ramped in. J: action noise floor 0.2.
+_R4 = dict(ref_filter=True, collision_termination=True, start_ramp_s=0.3)
+ROUND4_TASKS = {
+  "R1Pro-HandPose-FixedBase-R4": (dict(_R4), None),
+  "R1Pro-HandPose-FixedBase-R4-Curriculum": (dict(_R4, penalty_curriculum=True), None),
+  "R1Pro-HandPose-FixedBase-R4-StdFloor": (dict(_R4), 0.2),
+}
+for _task, (_kw, _min_std) in ROUND4_TASKS.items():
+  register_mjlab_task(
+    task_id=_task,
+    env_cfg=r1pro_hand_pose_env_cfg(precise=True, round3=True, **_kw),
+    play_env_cfg=r1pro_hand_pose_env_cfg(play=True, precise=True, round3=True, **_kw),
+    rl_cfg=r1pro_hand_pose_ppo_cfg(min_std=_min_std),
+  )
