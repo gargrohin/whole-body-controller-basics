@@ -35,8 +35,10 @@ def hand_pose_b(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
 def actuator_torque_fraction(
   env: ManagerBasedRlEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
 ) -> torch.Tensor:
-  """Motor torque divided by its limit, in robot.ACTUATED_JOINTS order (critic only)."""
-  force = env.scene[asset_cfg.name].data.actuator_force
+  """Motor torque divided by its limit, for the 18 torso and arm motors in
+  robot.ACTUATED_JOINTS order (their actuators come first; the Stage 2 base actuators are
+  appended after them) (critic only)."""
+  force = env.scene[asset_cfg.name].data.actuator_force[:, : len(robot.ACTUATED_JOINTS)]
   limit = torch.tensor(
     [robot.EFFORT_LIMIT[j] for j in robot.ACTUATED_JOINTS], device=force.device
   )

@@ -300,3 +300,82 @@ def r1pro_hand_pose_env_cfg(
     cfg.episode_length_s = int(1e9)
     cfg.events["reset_joints"].params["position_range"] = (0.0, 0.0)
   return cfg
+
+
+# -- Stage 2: moving base ----------------------------------------------------------------
+
+# Base terms (Stage 2). The tracking terms earn at most ~6 per step (before dt): driving at
+# 0.5 m/s costs 0.25 x |weight|, so the base moves when it buys tracking reward, e.g. when a
+# target is out of the arms' reach.
+MOBILE_REWARDS = {
+  "base_lin_vel": -1.0,  # (vx^2 + vy^2), (m/s)^2
+  "base_ang_vel": -0.5,  # yaw rate^2, (rad/s)^2
+  "base_acc": -0.01,  # sum of squared base joint accelerations
+}
+MOBILE_EPISODE_LENGTH_S = 20.0
+MOBILE_RESAMPLE_TIME_S = (4.0, 6.0)  # far targets need time to drive
+
+
+def r1pro_mobile_env_cfg(
+  play: bool = False,
+  base_lin_vel_weight: float = MOBILE_REWARDS["base_lin_vel"],
+  real_collision_shapes: bool = False,
+) -> ManagerBasedRlEnvCfg:
+  """Stage 2: the round-5 Stage 1 setup (filter, speed terms, self-collision penalty and
+  termination, start ramp, rate limit, grown collision shapes) plus a planar base driven by a
+  3-number twist action, hand targets only (see mobile.py)."""
+  from r1pro_wbc import mobile
+
+  cfg = r1pro_hand_pose_env_cfg(
+    play=play, precise=True, round3=True, ref_filter=True, collision_termination=True,
+    round5=True, real_collision_shapes=real_collision_shapes,
+  )
+  cfg.scene.entities = {"robot": robot.get_r1pro_robot_cfg(
+    collision_inflate=0.0 if real_collision_shapes else ROUND5["collision_inflate"],
+    mobile_base=True)}
+  cfg.actions["base_twist"] = mobile.BaseTwistActionCfg(entity_name="robot")
+
+  old = cfg.commands[COMMAND]
+  cfg.commands[COMMAND] = mobile.MobileHandPoseCommandCfg(
+    entity_name="robot", resampling_time_range=MOBILE_RESAMPLE_TIME_S, debug_vis=False,
+    filter=True, far_fraction=0.5,
+  )
+  del old
+  if play:
+    cfg.commands[COMMAND].resampling_time_range = MOBILE_RESAMPLE_TIME_S
+
+  arm = mobile.ARM_TORSO_ASSET
+  cmd = {"command_name": COMMAND}
+  for group in ("actor", "critic"):
+    terms = cfg.observations[group].terms
+    terms["joint_pos"].params = {"asset_cfg": arm}
+    terms["joint_vel"].params = {"asset_cfg": arm}
+    new = {k: v for k, v in terms.items() if k != "torque"}
+    new["base_vel"] = ObservationTermCfg(func=mobile.base_velocity)
+    if "torque" in terms:
+      new["torque"] = terms["torque"]
+    cfg.observations[group].terms = new
+
+  cfg.rewards["joint_limits"].params = {"asset_cfg": arm}
+  cfg.rewards["torque"].params = {"asset_cfg": arm}
+  cfg.rewards["joint_vel"].params = {"asset_cfg": arm}
+  cfg.rewards["base_lin_vel"] = RewardTermCfg(func=mobile.base_lin_vel_l2,
+                                              weight=base_lin_vel_weight)
+  cfg.rewards["base_ang_vel"] = RewardTermCfg(func=mobile.base_ang_vel_l2,
+                                              weight=MOBILE_REWARDS["base_ang_vel"])
+  cfg.rewards["base_acc"] = RewardTermCfg(func=envs_mdp.joint_acc_l2,
+                                          weight=MOBILE_REWARDS["base_acc"],
+                                          params={"asset_cfg": mobile.BASE_ASSET})
+
+  cfg.events["reset_joints"].params["asset_cfg"] = arm
+  # The base goes back to the environment origin, facing +x, at every reset.
+  cfg.events["reset_base_joints"] = EventTermCfg(
+    func=envs_mdp.reset_joints_by_offset, mode="reset",
+    params={"position_range": (0.0, 0.0), "velocity_range": (0.0, 0.0),
+            "asset_cfg": mobile.BASE_ASSET},
+  )
+  cfg.metrics["base_speed"] = MetricsTermCfg(func=mobile.base_speed)
+  if not play:
+    cfg.episode_length_s = MOBILE_EPISODE_LENGTH_S
+  cfg.scene.env_spacing = 6.0
+  return cfg

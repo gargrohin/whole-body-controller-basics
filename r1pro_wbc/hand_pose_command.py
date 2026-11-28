@@ -128,10 +128,19 @@ class HandPoseCommand(CommandTerm):
     bq = bq[:, None].expand_as(quat_w)
     return subtract_frame_transforms(bp, bq, pos_w, quat_w)
 
+  def _hand_pose_cmd(self) -> tuple[torch.Tensor, torch.Tensor]:
+    """Hand poses in the frame the targets are stored in (the base frame here; the world
+    frame for the mobile base, see mobile.py)."""
+    return self.hand_pose_b()
+
+  def _target_from_bank(self, env_ids: torch.Tensor, idx: torch.Tensor):
+    """Target poses for bank entries idx, in the frame the targets are stored in."""
+    return self.bank_pos[idx], self.bank_quat[idx]
+
   def errors(self, to_target: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
     """Position error (m) and orientation error (rad) per hand: (E, 2) each. Against the
     reference (what the policy is rewarded for), or against the raw target."""
-    pos, quat = self.hand_pose_b()
+    pos, quat = self._hand_pose_cmd()
     p = self.target_pos_b if to_target else self.ref_pos_b
     q = self.target_quat_b if to_target else self.ref_quat_b
     pos_err = torch.norm(pos - p, dim=-1)
@@ -169,8 +178,7 @@ class HandPoseCommand(CommandTerm):
       idx = (env_ids * self.cfg.targets_per_env + self.command_counter[env_ids]) % n_bank
     else:
       idx = torch.randint(0, n_bank, (len(env_ids),), device=self.device)
-    self.target_pos_b[env_ids] = self.bank_pos[idx]
-    self.target_quat_b[env_ids] = self.bank_quat[idx]
+    self.target_pos_b[env_ids], self.target_quat_b[env_ids] = self._target_from_bank(env_ids, idx)
     if self.cfg.mode == "trajectory":
       self.seg_k[env_ids] = -1  # (re)start the trajectory from this pose in _update_command
     if not self.cfg.filter:
@@ -198,7 +206,7 @@ class HandPoseCommand(CommandTerm):
       return
     init = ids[self._needs_init[ids]]
     if len(init) > 0:
-      pos, quat = self.hand_pose_b()
+      pos, quat = self._hand_pose_cmd()
       self.ref_pos_b[init] = pos[init]
       self.ref_quat_b[init] = quat[init]
       self.prev_target_pos_b[init] = self.target_pos_b[init]
@@ -257,8 +265,7 @@ class HandPoseCommand(CommandTerm):
       idx = (done * c.targets_per_env + self.seg_k[done]) % n_bank
       self.seg_start_pos[done] = self.seg_end_pos[done]
       self.seg_start_quat[done] = self.seg_end_quat[done]
-      self.seg_end_pos[done] = self.bank_pos[idx]
-      self.seg_end_quat[done] = self.bank_quat[idx]
+      self.seg_end_pos[done], self.seg_end_quat[done] = self._target_from_bank(done, idx)
       dist = torch.norm(self.seg_end_pos[done] - self.seg_start_pos[done], dim=-1).amax(-1)
       dq = _qmul(self.seg_end_quat[done], quat_inv(self.seg_start_quat[done]))
       ang = torch.norm(_rotvec(dq), dim=-1).amax(-1)

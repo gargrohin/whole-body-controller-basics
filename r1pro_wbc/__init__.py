@@ -5,7 +5,7 @@ Importing this package registers the tasks with mjlab's registry.
 
 from mjlab.tasks.registry import register_mjlab_task
 
-from r1pro_wbc.env_cfg import r1pro_hand_pose_env_cfg
+from r1pro_wbc.env_cfg import r1pro_hand_pose_env_cfg, r1pro_mobile_env_cfg
 from r1pro_wbc.rl_cfg import r1pro_hand_pose_ppo_cfg
 
 TASK_HAND_POSE_FIXED_BASE = "R1Pro-HandPose-FixedBase"
@@ -81,3 +81,18 @@ register_mjlab_task(
     penalty_curriculum=True, round5=True, real_collision_shapes=True),
   rl_cfg=r1pro_hand_pose_ppo_cfg(),
 )
+
+# Stage 2 (moving base, hand targets only). "-LowBasePenalty": base speed penalty 4x smaller.
+# "-Eval" variants: real collision shapes.
+MOBILE_TASKS = {
+  "R1Pro-HandPose-MobileBase": dict(),
+  "R1Pro-HandPose-MobileBase-LowBasePenalty": dict(base_lin_vel_weight=-0.25),
+}
+for _task, _kw in MOBILE_TASKS.items():
+  for _suffix, _real in (("", False), ("-Eval", True)):
+    register_mjlab_task(
+      task_id=_task + _suffix,
+      env_cfg=r1pro_mobile_env_cfg(real_collision_shapes=_real, **_kw),
+      play_env_cfg=r1pro_mobile_env_cfg(play=True, real_collision_shapes=_real, **_kw),
+      rl_cfg=r1pro_hand_pose_ppo_cfg(),
+    )
