@@ -96,3 +96,19 @@ for _task, _kw in MOBILE_TASKS.items():
       play_env_cfg=r1pro_mobile_env_cfg(play=True, real_collision_shapes=_real, **_kw),
       rl_cfg=r1pro_hand_pose_ppo_cfg(),
     )
+
+# Stage 2 round 2: stop the base drifting on near targets. P: L1 base-speed penalty. Q: penalty
+# on base motion while the targets need no driving (flag to the critic only). R: P + gamma 0.995.
+MOBILE_ROUND2_TASKS = {
+  "R1Pro-HandPose-MobileBase-L1": (dict(base_l1=True), 0.99),
+  "R1Pro-HandPose-MobileBase-NearPenalty": (dict(near_penalty=True), 0.99),
+  "R1Pro-HandPose-MobileBase-L1-Gamma995": (dict(base_l1=True), 0.995),
+}
+for _task, (_kw, _gamma) in MOBILE_ROUND2_TASKS.items():
+  for _suffix, _real in (("", False), ("-Eval", True)):
+    register_mjlab_task(
+      task_id=_task + _suffix,
+      env_cfg=r1pro_mobile_env_cfg(real_collision_shapes=_real, **_kw),
+      play_env_cfg=r1pro_mobile_env_cfg(play=True, real_collision_shapes=_real, **_kw),
+      rl_cfg=r1pro_hand_pose_ppo_cfg(gamma=_gamma),
+    )

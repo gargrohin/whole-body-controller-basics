@@ -222,6 +222,30 @@ def base_ang_vel_l2(env: ManagerBasedRlEnv) -> torch.Tensor:
   return _base_vel_b(env)[:, 2].square()
 
 
+def base_lin_speed(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """|v| of the base over the floor (m/s): an L1-type penalty, so slow drifts cost too."""
+  return _base_vel_b(env)[:, :2].norm(dim=-1)
+
+
+def base_ang_speed(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """|yaw rate| (rad/s)."""
+  return _base_vel_b(env)[:, 2].abs()
+
+
+def near_target_flag(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
+  """1 when the current targets are reachable without driving (Stage 1 targets), else 0.
+  Known by construction; given to the critic only."""
+  cmd = env.command_manager.get_term(command_name)
+  return (~cmd.is_far).float()[:, None]
+
+
+def near_target_base_motion(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
+  """Base motion while the current targets need no driving: |v| + 0.5 m x |yaw rate|."""
+  cmd = env.command_manager.get_term(command_name)
+  v = _base_vel_b(env)
+  return (~cmd.is_far).float() * (v[:, :2].norm(dim=-1) + 0.5 * v[:, 2].abs())
+
+
 BASE_ASSET = SceneEntityCfg("robot", joint_names=BASE_JOINTS)
 ARM_TORSO_ASSET = SceneEntityCfg("robot", joint_names=robot.ACTUATED_JOINTS,
                                  actuator_names=list(robot.ACTUATED_JOINTS))

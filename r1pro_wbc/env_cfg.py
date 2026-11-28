@@ -315,6 +315,15 @@ MOBILE_REWARDS = {
   "base_ang_vel": -0.5,  # yaw rate^2, (rad/s)^2
   "base_acc": -0.01,  # sum of squared base joint accelerations
 }
+# Stage 2 round 2 (stop the base drifting on near targets).
+# The fine position kernels lose about 0.115 of reward per step when both hands are 1 cm off
+# (exp(-1/9) for sigma 0.03 m, weight 1, plus exp(-0.01) for sigma 0.1 m). An L1 weight of 2.3
+# per m/s makes a 0.05 m/s drift cost the same; 1.0 per rad/s for turning.
+MOBILE_ROUND2 = {
+  "base_lin_speed": -2.3,  # |v| (m/s), runs P and R
+  "base_ang_speed": -1.0,  # |yaw rate| (rad/s), runs P and R
+  "near_target_base_motion": -5.0,  # (|v| + 0.5 |w|) while the targets need no driving, run Q
+}
 MOBILE_EPISODE_LENGTH_S = 20.0
 MOBILE_RESAMPLE_TIME_S = (4.0, 6.0)  # far targets need time to drive
 
@@ -323,10 +332,14 @@ def r1pro_mobile_env_cfg(
   play: bool = False,
   base_lin_vel_weight: float = MOBILE_REWARDS["base_lin_vel"],
   real_collision_shapes: bool = False,
+  base_l1: bool = False,
+  near_penalty: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """Stage 2: the round-5 Stage 1 setup (filter, speed terms, self-collision penalty and
   termination, start ramp, rate limit, grown collision shapes) plus a planar base driven by a
-  3-number twist action, hand targets only (see mobile.py)."""
+  3-number twist action, hand targets only (see mobile.py). Round 2: base_l1 adds the L1
+  base-speed penalty (run P, R); near_penalty adds a penalty on base motion while the targets
+  need no driving, with that flag as a critic-only observation (run Q)."""
   from r1pro_wbc import mobile
 
   cfg = r1pro_hand_pose_env_cfg(
@@ -372,6 +385,18 @@ def r1pro_mobile_env_cfg(
   cfg.rewards["base_acc"] = RewardTermCfg(func=envs_mdp.joint_acc_l2,
                                           weight=MOBILE_REWARDS["base_acc"],
                                           params={"asset_cfg": mobile.BASE_ASSET})
+
+  if base_l1:
+    cfg.rewards["base_lin_speed"] = RewardTermCfg(
+      func=mobile.base_lin_speed, weight=MOBILE_ROUND2["base_lin_speed"])
+    cfg.rewards["base_ang_speed"] = RewardTermCfg(
+      func=mobile.base_ang_speed, weight=MOBILE_ROUND2["base_ang_speed"])
+  if near_penalty:
+    cfg.rewards["near_target_base_motion"] = RewardTermCfg(
+      func=mobile.near_target_base_motion, weight=MOBILE_ROUND2["near_target_base_motion"],
+      params=cmd)
+    cfg.observations["critic"].terms["near_target"] = ObservationTermCfg(
+      func=mobile.near_target_flag, params=cmd)
 
   cfg.events["reset_joints"].params["asset_cfg"] = arm
   # The base goes back to the environment origin, facing +x, at every reset.
