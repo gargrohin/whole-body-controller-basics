@@ -61,6 +61,8 @@ def make_env(args, test: str):
   cfg.seed = args.seed
   c = cfg.commands["hand_pose"]
   c.bank, c.sequential, c.debug_vis = "eval", True, False
+  if args.far is not None:
+    c.far_fraction = 1.0 if args.far == "far" else 0.0
   if test == "hold":
     c.targets_per_env = args.targets_per_env
     c.resampling_time_range = (args.hold_s, args.hold_s)
@@ -107,6 +109,13 @@ def run_test(args, test: str) -> dict:
   move = {k: [] for k in ("p", "o", "pt", "ot")}
   since = torch.zeros(n_env, dtype=torch.long, device=dev)
   last_counter = cmd.command_counter.clone()
+  # Stage 2: base path length per target (m) and time to reach each target (s).
+  mobile_base = "base_twist" in env.action_manager.active_terms
+  base_path = torch.zeros(n_env, K, device=dev)
+  reach_t = torch.full((n_env, K), float("nan"), device=dev)
+  over_joint = torch.zeros(len(jids), device=dev)  # over-limit steps per joint
+  over_with_contact = 0.0  # over-limit env-steps that also have a self-contact
+  over_after_reset = 0.0  # over-limit env-steps within 0.5 s of an episode start
   sums = dict(sc=0.0, over=0.0, da2=0.0, dq=0.0, n=0, speed=0.0, tspeed=0.0, n_win=0,
               n_meas=0, sc_meas=0.0, over_meas=0.0)
   prev_a = torch.zeros(n_env, na, device=dev)
@@ -122,6 +131,9 @@ def run_test(args, test: str) -> dict:
     qd = robot.data.joint_vel[:, jids].abs()
     over = (qd > vlim).any(-1)
     hit = env.reward_manager._step_reward[:, sc_col] != 0
+    over_joint += (qd > vlim).float().sum(0)
+    over_with_contact += (over & hit).float().sum().item()
+    over_after_reset += (over & (env.episode_length_buf < round(0.5 / env.step_dt))).float().sum().item()
     if test == "hold":
       changed = cmd.command_counter != last_counter
       last_counter = cmd.command_counter.clone()
@@ -139,6 +151,14 @@ def run_test(args, test: str) -> dict:
         sums["tspeed"] += qd[use][:, :4].mean().item() * int(use.sum())
         sums["n_win"] += int(use.sum())
       kc = k.clamp(0, K - 1)
+      if mobile_base:
+        from r1pro_wbc import mobile
+
+        base_path[rows, kc] += mobile.base_speed(env) * env.step_dt * meas
+      reached = (pte.max(-1).values < PASS_POS_CM / 100) & (ote.max(-1).values
+                                                            < np.radians(PASS_ORI_DEG))
+      new = reached & meas & (~changed) & torch.isnan(reach_t[rows, kc])
+      reach_t[rows[new], kc[new]] = since[new].float() * env.step_dt
       sc_any[rows, kc] |= hit & meas
       sc_win[rows, kc] |= hit & use
     else:
@@ -171,6 +191,11 @@ def run_test(args, test: str) -> dict:
     measured_steps=sums["n_meas"],
     self_collision_measured_step_fraction=sums["sc_meas"] / max(sums["n_meas"], 1),
     over_limit_measured_step_fraction=sums["over_meas"] / max(sums["n_meas"], 1),
+    over_limit_env_steps=int(sums["over"] * n_env),
+    over_limit_env_steps_with_contact=int(over_with_contact),
+    over_limit_env_steps_within_0p5s_of_reset=int(over_after_reset),
+    over_limit_steps_per_joint={j: int(v) for j, v in zip(r1pro_wbc.robot.ACTUATED_JOINTS,
+                                                          over_joint.tolist()) if v > 0},
   )
   if test == "hold":
     ok = count > 0
@@ -185,6 +210,12 @@ def run_test(args, test: str) -> dict:
       settled_joint_speed_mean=sums["speed"] / max(sums["n_win"], 1),
       settled_torso_speed_mean=sums["tspeed"] / max(sums["n_win"], 1),
     )
+    rt = reach_t[ok].cpu().numpy()
+    got = ~np.isnan(rt)
+    res["reached_fraction"] = float(got.mean())
+    res["time_to_reach_s"] = stats(rt[got]) if got.any() else None
+    if mobile_base:
+      res["base_path_per_target_m"] = stats(base_path[ok].cpu().numpy())
   else:
     cat = {k: torch.cat(v).numpy() for k, v in move.items()}
     res.update(
@@ -207,6 +238,8 @@ def main():
   ap.add_argument("--window-s", type=float, default=1.0)
   ap.add_argument("--move-segments", type=int, default=4)
   ap.add_argument("--seed", type=int, default=0)
+  ap.add_argument("--far", default=None, choices=["near", "far"],
+                  help="Stage 2: only targets that need no driving (near) or that do (far)")
   ap.add_argument("--out", required=True)
   args = ap.parse_args()
 
