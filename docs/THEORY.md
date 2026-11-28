@@ -651,13 +651,15 @@ shape with a long track record.
 
 **Where the choice comes from:**
 
-| Source | Network |
-|---|---|
-| legged_gym, the open-source code released with Rudin et al. 2021 (arXiv 2109.11978) | 512 → 256 → 128, ELU (its default PPO config) |
-| mjlab's G1 motion-tracking task (`mjlab/src/mjlab/tasks/tracking/config/g1/rl_cfg.py:13-27`) | the same |
-| Taku, the controller from the X post (`policy.json`, Lesson 5) | the same, 172 inputs → 21 outputs |
-| PolicyIK (2611.05372) | smaller: two layers of 256 |
-| COWBOY's grasping experts (2610.28948) | 512 → 256 → 128 → 64 |
+| Source | Year | Network |
+|---|---|---|
+| legged_gym, the open-source code released with Rudin et al. (arXiv 2109.11978) | 2021 | 512 → 256 → 128, ELU (its default PPO config): the origin of this shape |
+| mjlab's G1 motion-tracking task (`mjlab/src/mjlab/tasks/tracking/config/g1/rl_cfg.py:13-27`) | 2026 | the same |
+| Taku, the controller from the X post (`policy.json`, Lesson 5; its training log is dated 2026-10-12) | 2026 | the same, 172 inputs → 21 outputs |
+| COWBOY's grasping experts (2610.28948) | 2026 | 512 → 256 → 128 → 64 |
+| PolicyIK (2611.05372) | 2026 | smaller: two layers of 256 |
+
+So the shape comes from 2021, and the 2026 work that does the same narrow job still uses it.
 
 **Why such a small network is normal here:**
 - **The input is a short list of numbers,** around a hundred: targets, joint angles, speeds. There are no images.
@@ -666,7 +668,7 @@ shape with a long track record.
 - **PPO trains small networks quickly and stably,** and with thousands of simulated robots the limit is usually the
   reward and the training targets, not the network's size.
 
-**When bigger or different networks are used:**
+**What has changed since 2021** is not the basic MLP but what is added around it:
 - **SONIC (2511.07820)** uses networks of up to 42M parameters, because it learns to copy hundreds of hours of very
   different human motions. A broader task needs a bigger network.
 - **2609.18930** adds a small sequence model (a Transformer and a GRU) that reads the last few observations. It reports
