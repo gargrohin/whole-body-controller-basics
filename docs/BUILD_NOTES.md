@@ -456,3 +456,65 @@ of the jump (hand error back under 2 cm), which is fast and jerky, as expected w
    is reachable.
 4. Keep D's precise kernels; train with 8192 envs (C's sample efficiency); ~6–8k iterations look sufficient.
 5. Then domain randomization (armature, masses, latency) and the moving base (Stage 3).
+
+---
+
+# Round 3 (2026-11-28): reference filter, speed limits, self-collision
+
+Decisions from the main agent (delegated by the user): implement the fixes proposed after round 2 on top of run D's
+recipe (precise kernels) with 8192 envs, and run three configurations to separate their effects.
+
+## Changes
+
+**Reference filter** (`hand_pose_command.py`, `filter=True`; THEORY.md 5.6; same logic as the Taku demo). Each
+control step, per hand: a target change smaller than 2.5 cm (0.1 rad) since the last step is added to the reference
+directly (streamed targets pass with no lag); then the reference moves toward the target by
+min(a·error, cap·dt), with a = 1 − exp(−dt/τ). Values for the R1 Pro:
+- τ = 0.2 s: a 10 cm jump is followed within 1 cm after ~0.5 s;
+- position cap 1.0 m/s: a 50 cm jump takes ~0.9 s. Checked against the URDF speed limits: at 1 m/s with an arm
+  lever of ~0.6 m the shoulder turns ~1.7 rad/s (limit 7.1); if the torso does the moving (lever ~0.9 m),
+  ~1.1 rad/s (limit 2.5);
+- orientation cap 2.5 rad/s, below the wrist limits (10.5 rad/s);
+- pass-through 2.5 cm and 0.1 rad per 10 ms step, i.e. targets streamed slower than 2.5 m/s and 10 rad/s pass
+  unchanged (UMI-like motion is far below).
+
+These are Taku's values; the checks above found no reason to change them. After a reset the reference starts at
+the robot's current hand pose. The actor and critic observe the reference pose (as before) and its velocity:
+linear and angular, both hands, base frame (12 numbers, zero without the filter; Taku observes linear only). The
+rewards track the reference; the error to the raw target is logged too (`hand_pos_error_to_target_cm`).
+`tests/filter_check.py` (GPU, zero actions): the reference never exceeds 1.000 m/s and 2.500 rad/s, it has reached
+the target (0.000 cm gap) 2.98 s after every jump, and with smooth moving targets it equals the target (0.003 mm gap).
+
+**Joint speed and torso terms** (`ROUND3_REWARDS` in `env_cfg.py`):
+- −0.5 × Σ (|q̇| − 0.9·limit)², where positive (URDF limits: torso 2.5, arm joints 1–2 7.12, 3–4 8.38, 5–7 10.47
+  rad/s). The tracking terms earn at most 4.5 per step: 1 rad/s over the soft limit costs 0.5, 3 rad/s over costs
+  as much as perfect tracking earns;
+- −1e−3 × Σ q̇² over all joints;
+- −0.05 × Σ q̇² over the torso joints, against the round-2 torso sway.
+
+**Self-collision**: penalty −50 (was −5) per physics step with a robot–robot contact above 10 N. Run F also ends the
+episode on such a contact.
+
+**Moving-target test** (`scripts/evaluate.py --tests hold,move`). Besides the jump-and-hold test, each of 500
+environments holds eval-bank pose 0 for 2 s and then follows 4 minimum-jerk paths through the next eval-bank poses.
+Each path lasts long enough for a peak hand speed of 0.5 m/s and a peak rotation speed of 1 rad/s, clipped to 1–3 s
+(the longest moves, clipped at 3 s, reach ~0.6 m/s and ~2 rad/s). Errors are measured at every step while moving.
+The hold test now reports errors to the reference and to the raw target, and the torso speed during the settle
+windows. Pass mark: hold-test mean error to the target < 3 cm and < 10°, no self-collisions and no steps above the
+URDF speed limits in either test, smooth motion in the video.
+
+## Runs (round 3)
+
+All from commit `61131b1`, 8192 envs, 8000 iterations, seed 42, precise kernels, launched 2026-11-28 with
+`outputs/r1pro_wbc/logs/round3/runs.sh <run> <gpu> full`:
+`devbox_gpu.sh run ... mjlab/.venv/bin/python scripts/train.py <task> --env.scene.num-envs 8192 --agent.seed 42
+--agent.max-iterations 8000 --agent.logger wandb --agent.run-name <name>`. Each was dry-run for 5 iterations
+first (no errors, 0.73–0.76 s per iteration).
+
+| run | name | task | filter | speed/torso terms, collision −50 | collision ends episode | GPU | start (ET) |
+|---|---|---|---|---|---|---|---|
+| E | r3E_filter_speedpen_8192env_8k | R1Pro-HandPose-FixedBase-R3 | yes | yes | no | 0 | 11-28 04:02 |
+| F | r3F_filter_speedpen_colterm_8192env_8k | R1Pro-HandPose-FixedBase-R3-CollisionEnd | yes | yes | yes | 1 | 11-28 04:02 |
+| G | r3G_nofilter_speedpen_8192env_8k | R1Pro-HandPose-FixedBase-R3-NoFilter | no | yes | no | 2 | 11-28 04:03 |
+
+Expected ~1.7 h each, ~5 GPU-hours plus evaluations.
