@@ -1082,3 +1082,29 @@ Q's far performance is slightly below the target (75% reached vs ≥ 80%).
    band doing the holding.
 3. If a longer horizon is wanted, train with γ = 0.995 from the start of Stage 2 (warm start from I), not by switching
    mid-run.
+
+---
+
+# Stage 2 round 3 (2026-11-28): dead band on the base twist
+
+Decision from the main agent: next steps 1 and 2 of round 2 together. Continue from Q's final checkpoint, with Q's
+near-target penalty kept, and add a dead band to the base model.
+
+**Dead band** (`BaseTwistAction`, constants `BASE_DEADBAND`, `BASE_DEADBAND_WIDE` in `mobile.py`). Before the lag,
+a commanded planar speed below the threshold (norm of forward and sideways) becomes 0, and so does a turning rate
+below its threshold. This is part of the base model, applied in training and in the evaluation tasks, as a real
+base controller would ignore tiny commands. Run S: 0.05 m/s and 0.1 rad/s. Run T: 0.08 m/s and 0.15 rad/s.
+
+**Stopping rule** (main agent): Stage 2 is done for now if the better run reaches ≲ 0.07 m base path per near target
+and ≥ ~80% of far targets, with hand errors near O's.
+
+## Runs (Stage 2 round 3)
+
+From commit `18700f8`, 8192 envs, seed 42, 4000 iterations (Q's iterations 7499–11498), launched 2026-11-28 13:31 ET
+with `outputs/r1pro_wbc/logs/stage2/runs_r3.sh <run> <gpu> full`, warm start Q's `model_7498.pt` (optimizer state
+included). Dry runs (5 iterations): no errors, 0.88–0.89 s per iteration.
+
+| run | name | task | dead band | GPU |
+|---|---|---|---|---|
+| S | s2S_deadband_0p05_0p1_from_Q_4000 | R1Pro-HandPose-MobileBase-NearPenalty-Deadband | 0.05 m/s, 0.1 rad/s | 0 |
+| T | s2T_deadband_0p08_0p15_from_Q_4000 | R1Pro-HandPose-MobileBase-NearPenalty-WideDeadband | 0.08 m/s, 0.15 rad/s | 1 |
