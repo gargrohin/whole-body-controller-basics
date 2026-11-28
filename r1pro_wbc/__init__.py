@@ -57,3 +57,27 @@ for _task, (_kw, _min_std) in ROUND4_TASKS.items():
     play_env_cfg=r1pro_hand_pose_env_cfg(play=True, precise=True, round3=True, **_kw),
     rl_cfg=r1pro_hand_pose_ppo_cfg(min_std=_min_std),
   )
+
+# Round 5 (closing Stage 1): run I's task plus the S-shaped 1 s start ramp, the joint-target
+# rate limit and collision shapes grown by 1.5 cm in training; fine-tuned from I's final
+# checkpoint. "-Eval": the same with the real collision shapes, for evaluation.
+register_mjlab_task(
+  task_id="R1Pro-HandPose-FixedBase-R5",
+  env_cfg=r1pro_hand_pose_env_cfg(
+    precise=True, round3=True, ref_filter=True, collision_termination=True,
+    penalty_curriculum=True, round5=True),
+  play_env_cfg=r1pro_hand_pose_env_cfg(
+    play=True, precise=True, round3=True, ref_filter=True, collision_termination=True,
+    penalty_curriculum=True, round5=True),
+  rl_cfg=r1pro_hand_pose_ppo_cfg(),
+)
+register_mjlab_task(
+  task_id="R1Pro-HandPose-FixedBase-R5-Eval",
+  env_cfg=r1pro_hand_pose_env_cfg(
+    precise=True, round3=True, ref_filter=True, collision_termination=True,
+    penalty_curriculum=True, round5=True, real_collision_shapes=True),
+  play_env_cfg=r1pro_hand_pose_env_cfg(
+    play=True, precise=True, round3=True, ref_filter=True, collision_termination=True,
+    penalty_curriculum=True, round5=True, real_collision_shapes=True),
+  rl_cfg=r1pro_hand_pose_ppo_cfg(),
+)

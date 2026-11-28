@@ -156,12 +156,37 @@ def actuator_cfgs() -> tuple[BuiltinPositionActuatorCfg, ...]:
   )
 
 
-def get_r1pro_robot_cfg() -> EntityCfg:
+def _spec_inflated(inflate: float):
+  """The training MJCF with every robot collision shape grown by `inflate` m (capsule radius,
+  box half-sizes). Used in training only (round 5): contacts, the self-collision penalty and the
+  episode end then happen `inflate` m before the real shapes would touch, so the policy keeps
+  that much clearance. Evaluation uses the real shapes.
+  """
+
+  def spec_fn():
+    spec = mjcf.get_spec()
+    for g in spec.geoms:
+      if g.name.endswith("_collision"):
+        if g.type == mujoco.mjtGeom.mjGEOM_CAPSULE:
+          g.size[0] += inflate
+        elif g.type == mujoco.mjtGeom.mjGEOM_BOX:
+          g.size = [x + inflate for x in g.size]
+    # Upper arm and forearm sit 2-5 cm apart across the elbow in every pose; grown by 1.5 cm
+    # each they would always touch. Within the joint limits they never meet (0 contacts in 3000
+    # random configurations, tests/test_model_cpu.py), so the pair is excluded.
+    for side in ("left", "right"):
+      spec.add_exclude(bodyname1=f"{side}_arm_link3", bodyname2=f"{side}_arm_link5")
+    return spec
+
+  return spec_fn
+
+
+def get_r1pro_robot_cfg(collision_inflate: float = 0.0) -> EntityCfg:
   return EntityCfg(
     init_state=EntityCfg.InitialStateCfg(
       joint_pos=dict(DEFAULT_JOINT_POS), joint_vel={".*": 0.0}
     ),
-    spec_fn=mjcf.get_spec,
+    spec_fn=_spec_inflated(collision_inflate) if collision_inflate > 0 else mjcf.get_spec,
     articulation=EntityArticulationInfoCfg(
       actuators=actuator_cfgs(),
       soft_joint_pos_limit_factor=SOFT_JOINT_LIMIT_FACTOR,

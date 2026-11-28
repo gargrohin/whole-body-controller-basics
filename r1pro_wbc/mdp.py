@@ -88,3 +88,4 @@ def hand_position_error_cm(env: ManagerBasedRlEnv, command_name: str) -> torch.T
 def hand_orientation_error_deg(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
   _, ori_err = _cmd(env, command_name).errors()
   return torch.rad2deg(ori_err.mean(-1))
+

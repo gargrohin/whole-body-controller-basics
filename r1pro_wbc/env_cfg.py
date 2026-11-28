@@ -71,6 +71,13 @@ ROUND3_REWARDS = {
 }
 SPEED_LIMIT_FRACTION = 0.9
 
+# Round 5 (closing Stage 1): fixes for the last speed-limit and self-contact events.
+ROUND5 = {
+  "ramp_s": 1.0,  # S-shaped start ramp after reset (s)
+  "rate_limit_fraction": 0.9,  # joint-target change per step <= 0.9 x URDF speed x dt
+  "collision_inflate": 0.015,  # m, collision shapes grown in training (clearance margin)
+}
+
 # Round 4, run I: iterations over which the speed and velocity penalties ramp from 0 to full.
 PENALTY_RAMP_ITERATIONS = (2000, 4000)
 STEPS_PER_ITERATION = 24  # rl_cfg num_steps_per_env
@@ -86,13 +93,17 @@ def r1pro_hand_pose_env_cfg(
   collision_termination: bool = False,
   start_ramp_s: float = 0.0,
   penalty_curriculum: bool = False,
+  round5: bool = False,
+  real_collision_shapes: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """precise: the extra fine kernels (round 2, run D). round3: joint-speed and torso
   regularizers, stronger self-collision penalty, and the reference velocity observation.
   ref_filter: Taku-style reference filter on the targets. collision_termination: a
   robot-robot contact above 10 N ends the episode. start_ramp_s: blend the joint targets from
   the reset pose over this time (round 4). penalty_curriculum: the round-3 speed and velocity
-  penalties start at 0 and ramp in (PENALTY_RAMP_ITERATIONS, round 4)."""
+  penalties start at 0 and ramp in (PENALTY_RAMP_ITERATIONS, round 4). round5: S-shaped 1 s
+  start ramp, joint-target rate limit, and collision shapes grown by 1.5 cm (ROUND5).
+  real_collision_shapes: round 5 without the grown shapes (for evaluation)."""
   cmd = {"command_name": COMMAND}
 
   actor_terms = {
@@ -124,11 +135,17 @@ def r1pro_hand_pose_env_cfg(
     scale=robot.ACTION_SCALE,
     use_default_offset=True,
   )
-  actions = {
-    "joint_pos": RampedJointPositionActionCfg(**action_kw, ramp_s=start_ramp_s)
-    if start_ramp_s > 0
-    else JointPositionActionCfg(**action_kw)
-  }
+  if round5:
+    actions = {
+      "joint_pos": RampedJointPositionActionCfg(
+        **action_kw, ramp_s=ROUND5["ramp_s"], ramp_shape="smooth",
+        rate_limit_fraction=ROUND5["rate_limit_fraction"],
+      )
+    }
+  elif start_ramp_s > 0:
+    actions = {"joint_pos": RampedJointPositionActionCfg(**action_kw, ramp_s=start_ramp_s)}
+  else:
+    actions = {"joint_pos": JointPositionActionCfg(**action_kw)}
 
   commands = {
     COMMAND: HandPoseCommandCfg(
@@ -228,6 +245,8 @@ def r1pro_hand_pose_env_cfg(
     history_length=DECIMATION,
   )
 
+  sensors = [self_collision]
+
   terminations = {
     "time_out": TerminationTermCfg(func=envs_mdp.time_out, time_out=True),
   }
@@ -245,8 +264,10 @@ def r1pro_hand_pose_env_cfg(
   cfg = ManagerBasedRlEnvCfg(
     scene=SceneCfg(
       terrain=TerrainEntityCfg(terrain_type="plane"),
-      entities={"robot": robot.get_r1pro_robot_cfg()},
-      sensors=(self_collision,),
+      entities={"robot": robot.get_r1pro_robot_cfg(
+        collision_inflate=ROUND5["collision_inflate"]
+        if round5 and not real_collision_shapes else 0.0)},
+      sensors=tuple(sensors),
       num_envs=1,
       env_spacing=2.0,
     ),
