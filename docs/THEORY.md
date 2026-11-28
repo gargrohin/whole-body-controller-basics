@@ -105,7 +105,11 @@ checked against arXiv on 2026-11-25.
 | After Lesson 5 | arXiv 2611.05372, "PolicyIK" (one of your 7) | The same idea for a single arm, tuned for millimeter accuracy |
 | After Lesson 6 | A. Kumar et al., "RMA: Rapid Motor Adaptation for Legged Robots", arXiv 2107.04034 (2021) | The clearest example of a controller that adapts from its recent history |
 | After Lesson 7 | C. Chi et al., "Universal Manipulation Interface", arXiv 2402.10329 (2024); C. Chi et al., "Diffusion Policy", arXiv 2303.04137 (2023); K. Black et al., "π0", arXiv 2410.24164 (2024) | Where the gripper-pose commands come from, and what a pre-trained robot model looks like |
-| After Lesson 7 | The rest of your 7, in the order of `docs/papers.md` | |
+| Your 7, after the two above | arXiv 2511.07820, "SONIC" (NVIDIA) | The same idea at large scale: one big controller for many kinds of whole-body motion, trained on up to 128 GPUs. Shows where this field is heading |
+| Your 7 | arXiv 2610.28948, "COWBOY" (CMU) | Same interface as ours (gripper target in, base and arm commands out) on a wheeled robot, but the controller is hand-designed, with RL used for grasping on top |
+| Your 7 | arXiv 2610.28480, "SuperMimic" (Berkeley) | A faster way to train tracking controllers, using a learned model of the simulator. Our notes only cover the abstract (the full text didn't load) |
+| Your 7 | arXiv 2604.12509, "WHOLE-MoMa" (TU Darmstadt) | Offline RL on data from a hand-tuned controller, for doors and drawers. Less related to our setup |
+| Your 7 | arXiv 2610.08381, "From Legs to Wheels" | Turning human motion videos into motion for a wheeled robot; no learned controller. Least related; skim |
 | Deformables, 1 | J. Zhu et al., "Challenges and Outlook in Robotic Manipulation of Deformable Objects", arXiv 2105.01767 (2021) | A survey: why deformables are hard and the main approaches. Read first |
 | Deformables, 2 | T. Zhao et al., "Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware" (ALOHA), arXiv 2304.13705 (2023); "ALOHA Unleashed", arXiv 2410.13126 (2024) | Two-arm robots trained from real demos; the second scales this up to harder tasks |
 | Deformables, 3 | Z. Fu et al., "Mobile ALOHA", arXiv 2401.02117 (2024) | The same on a mobile robot with whole-body teleoperation: close to our R1 Pro setting |
