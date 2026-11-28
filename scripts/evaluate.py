@@ -7,8 +7,10 @@ has had time to settle. No observation noise, no reset noise, deterministic poli
 
 Reports, over all (target, hand) pairs: mean / median / 90th percentile of the position error
 (cm) and orientation error (deg); the share of control steps with a robot-robot contact above
-10 N (whole run); and smoothness: mean squared change of the raw action per step, and mean
-absolute change of the joint targets per step (rad).
+10 N (whole run) and how many targets saw one; and smoothness: mean squared change of the raw
+action per step, mean absolute change of the joint targets per step (rad), the share of steps
+where any joint moves faster than its URDF velocity limit, and the mean joint speed during the
+settle windows (the hands should be still there; a large value means the body is still moving).
 
 Stage 1 pass mark: mean position error < 3 cm, mean orientation error < 10 deg, no
 self-collisions.
@@ -34,6 +36,7 @@ from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper  # noqa: E402
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg  # noqa: E402
 
 import r1pro_wbc  # noqa: E402
+import r1pro_wbc.robot  # noqa: E402
 
 PASS_POS_CM, PASS_ORI_DEG = 3.0, 10.0
 
@@ -78,6 +81,15 @@ def main():
   pos_sum = torch.zeros(n_env, args.targets_per_env, 2, device=env.device)
   ori_sum = torch.zeros_like(pos_sum)
   count = torch.zeros(n_env, args.targets_per_env, device=env.device)
+  # Per (env, target index): any self-collision while this target was active, and in its window.
+  sc_any = torch.zeros(n_env, args.targets_per_env, dtype=torch.bool, device=env.device)
+  sc_win = torch.zeros_like(sc_any)
+  # Joint speeds: URDF velocity limits (rad/s), torso 2.5, arm joints 1-2 7.12, 3-4 8.38, 5-7 10.47.
+  vlim = torch.tensor([2.5] * 4 + [7.12, 7.12, 8.38, 8.38, 10.47, 10.47, 10.47] * 2,
+                      device=env.device)
+  robot = env.scene["robot"]
+  jids, _ = robot.find_joints(r1pro_wbc.robot.ACTUATED_JOINTS, preserve_order=True)
+  over_steps, win_speed, win_n = 0.0, 0.0, 0
   since = torch.zeros(n_env, dtype=torch.long, device=env.device)
   last_counter = cmd.command_counter.clone()
   sc_steps, da2, dq, n_steps = 0.0, 0.0, 0.0, 0
@@ -102,7 +114,17 @@ def main():
       pos_sum[e, kk] += pe[e]
       ori_sum[e, kk] += oe[e]
       count[e, kk] += 1
-    sc_steps += (env.reward_manager._step_reward[:, sc_col] != 0).float().mean().item()
+    qd = robot.data.joint_vel[:, jids].abs()
+    over_steps += (qd > vlim).any(-1).float().mean().item()
+    if use.any():
+      win_speed += qd[use].mean().item() * int(use.sum())
+      win_n += int(use.sum())
+    hit = env.reward_manager._step_reward[:, sc_col] != 0
+    sc_steps += hit.float().mean().item()
+    kc = k.clamp(0, args.targets_per_env - 1)
+    rows = torch.arange(n_env, device=env.device)
+    sc_any[rows, kc] |= hit & (k < args.targets_per_env)
+    sc_win[rows, kc] |= hit & use
     da2 += (a - prev_a).square().sum(-1).mean().item()
     qt = act_term._processed_actions.clone()  # joint targets q* (rad)
     if prev_qt is not None:
@@ -124,7 +146,11 @@ def main():
     ori_deg=dict(mean=float(ori.mean()), median=float(np.median(ori)),
                  p90=float(np.percentile(ori, 90))),
     self_collision_step_fraction=sc_steps / n_steps,
+    self_collision_targets=int(sc_any.sum().item()),
+    self_collision_targets_in_settle_window=int(sc_win.sum().item()),
     action_change_sq_mean=da2 / n_steps,
+    steps_over_urdf_velocity_limit=over_steps / n_steps,
+    settled_joint_speed_mean=win_speed / max(win_n, 1),
     joint_target_change_rad_mean=dq / max(n_steps - 1, 1),
   )
   res["passes_stage1"] = bool(res["pos_cm"]["mean"] < PASS_POS_CM
