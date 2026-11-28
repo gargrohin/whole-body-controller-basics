@@ -355,3 +355,104 @@ first dry-run for 5 iterations on its GPU (no errors; 0.57–0.64 s per iteratio
 | D | r2D_precise_4096env_15k_seed42 | R1Pro-HandPose-FixedBase-Precise | 4096 | 15,000 | 42 | 3 | 11-28 00:43 | + 0.03 m, 0.15 rad kernels |
 
 Expected: ~2.5 h for A, B, D (0.6 s per iteration) and ~1.8 h for C; ~9.3 GPU-hours in total.
+
+Actual: 0.68–0.75 s per iteration with four runs on the box at once (the dry runs, alone, took 0.57–0.64 s), so
+the runs took 2.75–3.12 h (A 2.82, B 2.75, C 1.92, D 3.12): 10.6 GPU-hours of training, plus ~0.9 for dry runs,
+evaluations and videos, ~11.5 in total.
+
+## Results (round 2)
+
+All four runs finished without NaNs or crashes; none was stopped. Training curves are on wandb (`r1pro-wbc`).
+
+**Training-time numbers** (mean of the last 100 iterations; hand errors are episode means, so they include the
+time right after each target jump; D's reward has two extra terms and is not comparable):
+
+| run | iterations | train time | final reward | train hand error | at iteration 3000 |
+|---|---|---|---|---|---|
+| A (4096 envs, seed 42) | 15,000 | 2.82 h | 30.6 | 3.67 cm / 9.3° | 4.71 cm / 17.5° |
+| B (4096 envs, seed 1) | 15,000 | 2.75 h | 30.7 | 3.70 cm / 9.3° | 5.16 cm / 16.4° |
+| C (8192 envs) | 10,000 | 1.92 h | 31.4 | 3.42 cm / 8.7° | 3.91 cm / 11.9° |
+| D (precise kernels) | 15,000 | 3.12 h | 40.7 | 2.81 cm / 9.6° | 2.63 cm / 50.2° |
+
+All runs start at ~88 cm (episode mean).
+
+**Held-out evaluation** (`scripts/evaluate.py`: 2000 targets from the eval bank, 500 envs × 4 targets, 3 s each,
+errors averaged over the last 1 s before each change, both hands; JSON per checkpoint in `outputs/r1pro_wbc/eval/`).
+Columns: position and orientation error (mean / median / p90); self-collision = share of control steps with a
+robot–robot contact force above 10 N, with (targets during which it happened / 2000, of those inside the settle
+window); Δa² = mean squared change of the raw action per step; Δq* = mean change of the joint targets per step;
+steps over velocity limit = share of control steps where any joint moves faster than its URDF velocity limit;
+joint speed when settled = mean |q̇| over all 18 joints during the settle windows.
+
+| checkpoint | pos mean (cm) | pos median | pos p90 | ori mean (deg) | ori median | ori p90 | self-collision: steps (targets touched / total, in settle window) | Δa² per step | Δq* per step (mrad) | steps over velocity limit | joint speed when settled (rad/s) | passes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| r2A_model_10000 | 1.48 | 1.32 | 2.27 | 6.2 | 4.6 | 10.8 | 0.042% (9/2000, 3 settled) | 0.096 | 6.50 | 5.9% | 0.129 | no |
+| r2A_model_12500 | 1.54 | 1.41 | 2.34 | 5.8 | 4.4 | 9.7 | 0.046% (12/2000, 2 settled) | 0.098 | 7.24 | 5.9% | 0.203 | no |
+| r2A_model_14999 | 1.41 | 1.30 | 2.14 | 5.3 | 4.0 | 9.2 | 0.054% (9/2000, 2 settled) | 0.099 | 7.50 | 6.4% | 0.225 | no |
+| r2A_model_3000 | 2.29 | 1.88 | 3.41 | 12.7 | 9.1 | 23.2 | 0.012% (7/2000, 2 settled) | 0.082 | 4.40 | 5.0% | 0.002 | no |
+| r2A_model_7500 | 1.57 | 1.44 | 2.50 | 7.0 | 5.1 | 12.9 | 0.053% (5/2000, 1 settled) | 0.095 | 5.00 | 5.6% | 0.005 | no |
+| r2B_model_10000 | 1.42 | 1.23 | 2.26 | 6.0 | 4.4 | 10.3 | 0.015% (8/2000, 0 settled) | 0.099 | 5.14 | 5.7% | 0.007 | no |
+| r2B_model_12500 | 1.34 | 1.21 | 2.19 | 5.1 | 4.0 | 8.8 | 0.006% (4/2000, 0 settled) | 0.097 | 5.93 | 5.8% | 0.060 | no |
+| r2B_model_14999 | 1.36 | 1.28 | 2.12 | 5.0 | 3.9 | 8.5 | 0.005% (3/2000, 0 settled) | 0.097 | 6.79 | 6.4% | 0.153 | no |
+| r2B_model_7500 | 1.73 | 1.32 | 2.39 | 6.5 | 4.6 | 11.4 | 0.013% (7/2000, 1 settled) | 0.099 | 4.91 | 5.5% | 0.001 | no |
+| r2C_model_3000 | 1.63 | 1.47 | 2.65 | 7.9 | 5.8 | 14.9 | 0.005% (7/2000, 0 settled) | 0.098 | 4.63 | 4.8% | 0.000 | no |
+| r2C_model_6000 | 1.34 | 1.22 | 2.22 | 5.7 | 4.3 | 10.0 | 0.007% (8/2000, 0 settled) | 0.099 | 4.89 | 5.2% | 0.001 | no |
+| r2C_model_7000 | 1.29 | 1.16 | 2.12 | 5.5 | 4.1 | 9.8 | 0.010% (5/2000, 0 settled) | 0.099 | 5.16 | 5.6% | 0.012 | no |
+| r2C_model_8000 | 1.26 | 1.13 | 2.08 | 5.2 | 4.0 | 9.3 | 0.008% (8/2000, 0 settled) | 0.100 | 5.77 | 6.2% | 0.056 | no |
+| r2C_model_9000 | 1.26 | 1.16 | 2.00 | 5.0 | 3.9 | 8.9 | 0.050% (8/2000, 1 settled) | 0.100 | 6.40 | 7.4% | 0.108 | no |
+| r2C_model_9999 | 1.23 | 1.13 | 1.95 | 4.8 | 3.7 | 8.5 | 0.023% (6/2000, 1 settled) | 0.100 | 6.23 | 7.6% | 0.106 | no |
+| r2D_model_10000 | 0.80 | 0.73 | 1.29 | 7.0 | 4.2 | 14.4 | 0.129% (20/2000, 3 settled) | 0.203 | 9.02 | 5.3% | 0.022 | no |
+| r2D_model_12500 | 0.78 | 0.69 | 1.28 | 5.7 | 3.6 | 11.2 | 0.009% (12/2000, 0 settled) | 0.205 | 10.93 | 5.5% | 0.038 | no |
+| r2D_model_14999 | 0.76 | 0.65 | 1.20 | 4.9 | 3.2 | 9.1 | 0.009% (11/2000, 0 settled) | 0.189 | 9.95 | 5.4% | 0.031 | no |
+| r2D_model_5000 | 0.94 | 0.78 | 1.44 | 18.3 | 11.9 | 37.8 | 0.230% (31/2000, 5 settled) | 0.193 | 8.70 | 5.2% | 0.028 | no |
+| r2D_model_7500 | 0.90 | 0.77 | 1.46 | 10.0 | 5.7 | 21.0 | 0.147% (29/2000, 3 settled) | 0.200 | 8.56 | 5.4% | 0.020 | no |
+
+Zero actions (default pose held, 200-target test): 32 cm / 90°.
+
+**Findings.**
+- **Precision.** Every checkpoint from iteration ~6000 on is inside the precision mark (< 3 cm, < 10°). The final
+  checkpoints: A 1.41 cm / 5.3°, B 1.36 / 5.0, C 1.23 / 4.8, D 0.76 / 4.9. The p90 is ≤ 2.1 cm and ≤ 9.2° for all
+  of them (1.20 cm for D).
+- **Pass mark: no checkpoint passes,** only because of the strict "no self-collisions" rule. Self-contacts are rare
+  (0.005–0.05% of steps; 3–12 of 2000 targets for the finals) and happen almost only while moving between targets:
+  0–2 of 2000 targets show one in the settle window. A collision-free-motion guarantee needs either a stronger
+  penalty, a termination on self-contact, or smoother target transitions (the reference filter).
+- **Seed variance (A vs B)** is small: 1.41 vs 1.36 cm, 5.3 vs 5.0° at the end.
+- **More envs (C)** reach a given accuracy in fewer iterations (C@6000 ≈ A@15000) and in about the same wall time
+  (8192 envs cost 0.75 s per iteration vs 0.68 s). C's final is the best of the three base runs.
+- **Precise kernels (D)** halve the position error (0.76 cm vs 1.2–1.4 cm) at the same orientation error, but the
+  actions change twice as much per step (Δa² 0.19 vs 0.10) and orientation learned more slowly (18° at iteration
+  5000, 50° train-time at 3000). D's policy settles in a crouched torso posture (torso joint 2 at 1.1–1.4 rad).
+- **Late-training torso sway (A, B, C).** After ~7,000–10,000 iterations the base runs learn to keep the hands on
+  target while the torso swings: the joint speed during the settle windows goes from ~0.001–0.007 rad/s
+  (A@7500, B@10000, C@6000) to 0.11–0.23 rad/s at the end. In the video and in
+  `outputs/r1pro_wbc/plots/r2C_torso_6000_vs_9999.png`, torso joints 1–2 oscillate by ~0.5 rad at ~1 Hz while the
+  hands hold still. Nothing in the reward penalizes motion that doesn't move the hands (no joint-velocity or posture
+  term), and the action-rate penalty is small. D's torso does not sway (settled torso speed 0.001 rad/s;
+  all-joint 0.03).
+- **Speed limits.** In every checkpoint ~5–8% of control steps have some joint above its URDF velocity limit
+  (torso 2.5 rad/s, arms 7–10.5 rad/s), mostly right after a target jump: the wrists reach ~60 rad/s. The
+  simulation has no velocity limits; the real robot would not follow.
+
+**Best run: D (final checkpoint)** on the stated metrics: 0.76 cm / 4.9° mean (p90 1.20 cm / 9.1°), no
+self-contact in any settle window, torso still when holding. Its drawbacks: jerkier actions than the base runs and
+11 of 2000 target transitions with a brief self-contact. If smooth motion matters more than the last half
+centimeter, **C@6000** is the alternative: 1.34 cm / 5.7°, no self-contact in any settle window, the stillest
+holds (0.001 rad/s), half of D's action change.
+
+**Videos** (`outputs/r1pro_wbc/videos/`, held-out targets, a new target every 3 s, 24 s):
+`r2D_model_14999_heldout.mp4` (best run), `r2C_model_6000_heldout.mp4` (smooth alternative),
+`r2C_model_9999_heldout.mp4` (shows the torso sway). In all of them the hands reach a new target within ~0.2–0.3 s
+of the jump (hand error back under 2 cm), which is fast and jerky, as expected with no reference filter.
+
+## What to change next
+
+1. **Reference filter** (Taku, THEORY.md 5.6) plus the reference velocity as an observation: turns target jumps
+   into smooth motion, which should remove most over-limit joint speeds and transit self-contacts.
+2. **Penalize motion that doesn't serve the hands**: a small joint-velocity penalty (or a posture term toward a
+   nominal torso pose) to remove the late torso sway; and joint velocity limits in the simulation (or a penalty
+   above the URDF limits).
+3. **Self-collision**: raise the penalty (or terminate on contact) once the filter is in; then the strict pass mark
+   is reachable.
+4. Keep D's precise kernels; train with 8192 envs (C's sample efficiency); ~6–8k iterations look sufficient.
+5. Then domain randomization (armature, masses, latency) and the moving base (Stage 3).
