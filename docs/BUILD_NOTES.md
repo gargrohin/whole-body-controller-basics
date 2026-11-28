@@ -9,7 +9,7 @@ robot (x 0.2–0.9 m, |y| ≤ 0.6 m, z 0.6–1.4 m). Target jumps are smoothed b
 ≤ 2.5 rad/s).
 
 **Policy:** run I of round 4, `logs/rsl_rl/r1pro_hand_pose_fixed_base/2026-11-28_11-21-53_r4I_penalty_ramp_2k_4k_8192env_8k/model_7999.pt`
-(trained from scratch, 8192 envs, 8000 iterations, 2.1 h on one H100, commit `91116cc`). It is deployed with a
+(trained from scratch, 8192 envs, 8000 iterations, 2.1 h on one H100, commit `3a1a101`). It is deployed with a
 safety layer in the action (task `R1Pro-HandPose-FixedBase-R5-Eval`): a 1 s S-shaped blend from the reset pose and a
 rate limit of 0.9 × the URDF speed limit on every joint target.
 
@@ -387,7 +387,7 @@ video). Zero actions (the robot holding its default pose) score 32 cm / 90° (te
 
 ## Runs (round 2)
 
-All from commit `e79dfac`, launched 2026-11-28 with `outputs/r1pro_wbc/logs/round2/runs.sh <run> <gpu> full`
+All from commit `cc03764`, launched 2026-11-28 with `outputs/r1pro_wbc/logs/round2/runs.sh <run> <gpu> full`
 (local, git-ignored), which runs
 `devbox_gpu.sh run ... mjlab/.venv/bin/python scripts/train.py <task> --env.scene.num-envs N --agent.seed S
 --agent.max-iterations I --agent.run-name NAME` with `CUDA_DEVICE_ORDER=PCI_BUS_ID MUJOCO_GL=egl`. Each config was
@@ -552,7 +552,7 @@ URDF speed limits in either test, smooth motion in the video.
 
 ## Runs (round 3)
 
-All from commit `61131b1`, 8192 envs, 8000 iterations, seed 42, precise kernels, launched 2026-11-28 with
+All from commit `57de9b5`, 8192 envs, 8000 iterations, seed 42, precise kernels, launched 2026-11-28 with
 `outputs/r1pro_wbc/logs/round3/runs.sh <run> <gpu> full`:
 `devbox_gpu.sh run ... mjlab/.venv/bin/python scripts/train.py <task> --env.scene.num-envs 8192 --agent.seed 42
 --agent.max-iterations 8000 --agent.logger wandb --agent.run-name <name>`. Each was dry-run for 5 iterations
@@ -691,7 +691,7 @@ Action noise (`Policy/mean_std`, also printed per iteration) is on wandb for eve
 
 ## Runs (round 4)
 
-All from commit `91116cc`, 8192 envs, seed 42, launched 2026-11-28 06:21 ET with
+All from commit `3a1a101`, 8192 envs, seed 42, launched 2026-11-28 06:21 ET with
 `outputs/r1pro_wbc/logs/round4/runs.sh <run> <gpu> full`
 (`devbox_gpu.sh run ... scripts/train.py <task> --env.scene.num-envs 8192 --agent.seed 42 --agent.max-iterations N
 --agent.logger wandb --agent.run-name <name> [resume flags]`). Each was dry-run for 5 iterations first (no errors;
@@ -831,7 +831,7 @@ Decision from the main agent: fine-tune run I with the three fixes proposed in r
   `R1Pro-HandPose-FixedBase-R5-Eval`).
 
 Run K: fine-tune I's final checkpoint (optimizer state and curriculum counter included) for 1500 iterations with
-these fixes; 8192 envs, task `R1Pro-HandPose-FixedBase-R5`, commit `14b4d5a`, GPU 0, 08:44 ET, ~0.45 GPU-hours
+these fixes; 8192 envs, task `R1Pro-HandPose-FixedBase-R5`, commit `f9376ff`, GPU 0, 08:44 ET, ~0.45 GPU-hours
 (`outputs/r1pro_wbc/logs/round5/runs.sh`).
 
 ## Results
@@ -912,7 +912,7 @@ training with it made the policy chatter (Round 5).
 
 ## Runs (Stage 2)
 
-From commit `18614dc` (code; videos commit later), 8192 envs, 5000 iterations, seed 42, warm start
+From commit `3827da5` (code; videos commit later), 8192 envs, 5000 iterations, seed 42, warm start
 `logs/rsl_rl/r1pro_hand_pose_fixed_base/warmstart_mobile_from_r4I/model_0.pt`, launched 2026-11-28 ~09:15 ET with
 `outputs/r1pro_wbc/logs/stage2/runs.sh <run> <gpu> full`. Dry runs (5 iterations): no errors, 0.87–0.89 s per
 iteration.
@@ -927,3 +927,69 @@ A first launch of M warm-started from K was stopped after ~2 minutes when K's ch
 Evaluation (`outputs/r1pro_wbc/logs/stage2/eval_run.sh`): hold test with 5 s per target and moving test, separately
 for near targets (`--far near`) and far targets (`--far far`); base path length per target (should be ~0 for near
 targets) and time to reach (both hands within 3 cm and 10° of the raw target).
+
+A bug found during evaluation: the command read the base pose from the body pose, which MuJoCo only recomputes at
+the next forward pass. At a reset (time-out or self-contact) the base joints jump back to the origin, but the new
+target was placed relative to where the base had been before the reset, up to meters away. Runs M and N trained with
+it (it affects the first target after every reset). Fixed in `mobile.py` (base pose computed from the base joints), commit `1d3f66a`. Run O repeats M
+with the fix (launched 10:49 ET, GPU 0). The evaluations below all use the fixed code.
+
+| run | name | warm start | base speed weight | train time | final reward | train hand error | base speed in training |
+|---|---|---|---|---|---|---|---|
+| M | s2M_mobile_warm_r4I_basepen1_8192env_5k | I | −1.0 | 1.53 h | 49.3 | 5.7 cm / 23.8° | 0.26 m/s |
+| N | s2N_mobile_warm_r4I_basepen0p25_8192env_5k | I | −0.25 | 1.50 h | 51.0 | 11.6 cm / 19.2° | 0.34 m/s |
+| O | s2O_fixedreset_warm_r4I_basepen1_8192env_5k | I | −1.0, reset bug fixed | 1.53 h | 69.3 | 1.6 cm / 8.7° | 0.12 m/s |
+
+(Train errors are episode means including the time right after each target jump and, for far targets, the drive.)
+
+## Results (Stage 2)
+
+Held-out evaluation (`scripts/evaluate.py --far near|far --hold-s 5`, task `...-Eval`: real collision shapes and the
+joint-target rate limit). Hold test: 500 envs × 4 targets, 5 s each, error over the last 1 s. Moving test: 4
+min-jerk segments per env (peak target speed 0.6 m/s); for far targets the robot has to drive while following.
+"Reached": both hands within 3 cm and 10° of the target. Base path: distance the base travels while a target is
+active (5 s). Contact steps are per million control steps.
+
+| checkpoint | targets | hold pos mean/med/p90 (cm) | hold ori mean/med/p90 (deg) | reached (3 cm & 10 deg) | time to reach mean/p90 (s) | base path per target mean/p90 (m) | move pos mean/p90 | move ori mean/p90 | contact steps hold/move | over-limit steps hold/move | joint speed holding |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| s2M_model_4999_far | 1993 | 0.76 / 0.65 / 1.32 | 7.9 / 4.7 / 16.4 | 68% | 1.38 / 1.91 | 0.630 / 0.857 | 1.06 / 1.90 | 12.0 / 22.7 | 4 / 0 per M | 0 / 0 | 0.003 |
+| s2M_model_4999_near | 1999 | 0.76 / 0.65 / 1.33 | 8.1 / 4.8 / 16.9 | 68% | 1.10 / 1.53 | 0.232 / 0.342 | 0.90 / 1.58 | 10.7 / 19.9 | 1 / 1 per M | 0 / 0 | 0.002 |
+| s2N_model_4999_far | 1998 | 0.78 / 0.66 / 1.37 | 6.6 / 3.8 / 13.3 | 76% | 1.32 / 1.78 | 0.741 / 0.984 | 1.06 / 1.91 | 10.2 / 18.9 | 2 / 1 per M | 0 / 0 | 0.006 |
+| s2N_model_4999_near | 1999 | 0.78 / 0.66 / 1.37 | 6.5 / 3.8 / 13.4 | 76% | 1.03 / 1.36 | 0.297 / 0.421 | 0.92 / 1.62 | 9.0 / 15.8 | 1 / 1 per M | 0 / 0 | 0.002 |
+| s2O_model_2000_far | 1992 | 0.68 / 0.58 / 1.19 | 6.4 / 3.6 / 12.7 | 77% | 1.32 / 1.77 | 0.644 / 0.880 | 0.86 / 1.53 | 10.2 / 19.0 | 7 / 9 per M | 1 / 0 | 0.011 |
+| s2O_model_2000_near | 1998 | 0.66 / 0.57 / 1.15 | 6.1 / 3.5 / 12.4 | 77% | 1.04 / 1.38 | 0.222 / 0.331 | 0.74 / 1.29 | 8.9 / 15.4 | 2 / 3 per M | 3 / 0 | 0.005 |
+| s2O_model_4999_far | 1995 | 0.58 / 0.51 / 1.01 | 5.0 / 2.8 / 10.2 | 83% | 1.30 / 1.73 | 0.652 / 0.890 | 0.79 / 1.39 | 9.1 / 16.4 | 4 / 6 per M | 3 / 0 | 0.012 |
+| s2O_model_4999_near | 1999 | 0.58 / 0.51 / 1.01 | 4.9 / 2.8 / 10.1 | 84% | 1.03 / 1.37 | 0.222 / 0.329 | 0.69 / 1.19 | 7.8 / 12.9 | 1 / 1 per M | 9 / 0 | 0.007 |
+
+**Findings (run O, the fixed run, final checkpoint).**
+- **Tracking with driving works.** Far targets (up to ~1.6 m away, ±60° around the robot): 0.58 cm / 5.0° mean
+  after settling (p90 1.01 cm / 10.2°). 83% are reached within 3 cm and 10° on both hands, in 1.30 s on average
+  (p90 1.73 s). Near targets: 0.58 cm / 4.9°, reached in 1.03 s.
+- **Moving targets:** 0.69 cm / 7.8° (near) and 0.79 cm / 9.1° (far, driving while following).
+- **Self-contacts and speed limits:** a few per million steps, as in Stage 1. Contact steps 1–6 per million;
+  over-limit steps 3–9 in the hold test (≈1M steps), 0 while moving.
+- **The base still moves for near targets:** 0.22 m per 5 s target on average (p90 0.33 m), against 0.65 m for far
+  targets. The goal was "drive only when the arms can't reach", so this is not met. The base speed penalty
+  (−1.0 × v²) is too weak at low speeds: shuffling at 0.05 m/s costs 0.0025 per step, nothing next to the tracking
+  terms. The 4× lower penalty (N) moves more (0.30 m), as expected.
+- **The reset bug mattered:** M (same settings as O, trained with the bug) has orientation 7.9–8.1° vs O's
+  4.9–5.0°, moving error 0.90–1.06 cm vs 0.69–0.79 cm, and fewer targets reached (68% vs 83–84%).
+- O at iteration 2000 was already close to its final numbers (0.66–0.68 cm, 6.1–6.4°); the second half of the run
+  mostly improved orientation.
+
+**Videos** (`outputs/r1pro_wbc/videos/`): `stage2_s2O_far_hold.mp4` (far targets, 5 s each; the camera follows
+the base) and `stage2_s2O_far_move.mp4` (moving far targets).
+
+**GPU time, Part 1 + Stage 2 (round 5):** K 0.42 h; Stage 2 runs M 1.53, N 1.50, O 1.53 h, the aborted first M
+launch ~0.05 h; evaluations, dry runs and videos ~0.8 h. ~5.8 GPU-hours in total, over the ~5 budget because O had
+to repeat M after the bug.
+
+## What to change next (Stage 2)
+
+1. **Stop the base for near targets.** Use an L1 or deadband base-speed penalty (e.g. −|v| plus a cost for any speed
+   below ~0.1 m/s), or a penalty that is high when the target is within the arms' reach (the critic can be told
+   which targets need driving). Measure base path on near targets: target ≲ 0.05 m.
+2. Base acceleration limits and a realistic base model once the R1 Pro's chassis limits are known (the twist limits
+   and lag are placeholders).
+3. Longer horizons for far targets: γ = 0.99 at 100 Hz looks ~1 s ahead, while a far target takes ~1.3 s to reach.
+4. Then domain randomization and UMI-style trajectories that mix driving and manipulation.

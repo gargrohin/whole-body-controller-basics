@@ -150,7 +150,7 @@ Agreed in principle; each step still gets approved individually.
     0.18% kept; held-out `eval` bank; per-joint action scales (|a| <= ~3 for every target); arms split into
     upper/lower contact groups (same-arm collisions); `scripts/evaluate.py` (pass mark: < 3 cm, < 10 deg, no
     self-collisions). CPU checks all pass.
-  - Runs A-D launched 00:43-00:44 ET on GPUs 0-3 from commit e79dfac (run cards in BUILD_NOTES); all finished
+  - Runs A-D launched 00:43-00:44 ET on GPUs 0-3 from commit cc03764 (run cards in BUILD_NOTES); all finished
     03:30-03:51 ET, no crashes. ~11.5 GPU-hours in total (iterations 0.68-0.75 s with 4 runs at once).
   - Held-out (2000 targets, settled): A 1.41 cm/5.3 deg, B 1.36/5.0, C 1.23/4.8, D 0.76/4.9 (p90 <= 2.2 cm,
     <= 9.2 deg). All meet the precision mark; none passes the strict "no self-collisions" (rare contacts while moving
@@ -163,7 +163,7 @@ Agreed in principle; each step still gets approved individually.
   - Added the Taku-style reference filter (tau 0.2 s, caps 1.0 m/s and 2.5 rad/s, pass-through 2.5 cm / 0.1 rad),
     joint-speed (above 90% of URDF limits), joint and torso velocity penalties, self-collision -50, a moving-target
     test in `scripts/evaluate.py`. Runs E (filter), F (filter + contact ends episode), G (no filter): 8192 envs,
-    8000 iterations each, from commit 61131b1, ~6.5 GPU-hours in total.
+    8000 iterations each, from commit 57de9b5, ~6.5 GPU-hours in total.
   - Held-out: position 0.7-0.8 cm (hold and moving, better than round-2 D); smooth (over-limit steps 5.4% -> 0.07%
     for F, action change 7-11x lower, no torso sway); self-contacts fewer (F 0.002% of steps). But orientation
     failed: 33-58 deg (D: 4.9). Cause: action noise collapsed to 0.10-0.14 in the first 1000 iterations under the
@@ -173,13 +173,24 @@ Agreed in principle; each step still gets approved individually.
 - 2026-11-28 (build agent, Stage 1 round 4; `docs/BUILD_NOTES.md` "Round 4"):
   - F's settings + a 0.3 s start ramp, three fixes for the exploration collapse: H warm start from round-2 D
     (`scripts/warm_start.py`, 3000 it), I speed/velocity penalties ramped in from iteration 2000 to 4000, J action
-    noise floor 0.2 (8000 it each). Commit 91116cc; ~5.4 GPU-hours.
+    noise floor 0.2 (8000 it each). Commit 3a1a101; ~5.4 GPU-hours.
   - Orientation fixed in all three. Held-out, hold / moving: H 0.53 cm 5.6 deg / 0.55 cm 7.8 deg; I 0.58 / 6.2 and
     0.61 / 8.6; J 0.62 / 5.9 and 0.62 / 8.6. H and I smooth; J jitters (joint targets 19.6 mrad/step vs ~3).
   - No run passes the strict mark: self-contact steps I 1 / 2 (H 9 / 2) of 600k / 700k; over-limit steps I 0.035% /
     0.018% (H 0.046% / 0.023%), many in the first 0.5 s of an episode. Best: I.
   - Next: joint-target rate limit (0.9 x URDF speed x dt) + 1 s start ramp + inflated shapes for the self-collision
     penalty, fine-tune I ~1000 it; then Stage 2 (proposal in BUILD_NOTES).
+- 2026-11-28 (build agent, round 5 / Stage 2; `docs/BUILD_NOTES.md` top summary, "Round 5", "Stage 2"):
+  - Stage 1 closed (tag stage1-done): run I deployed with a safety layer (1 s S-shaped start ramp + joint-target rate
+    limit at 0.9 x URDF speed). Long eval (10k targets each): hold 0.59 cm / 6.4 deg, moving 0.61 cm / 8.6 deg; a
+    few contact / over-limit events per million steps (accepted). Fine-tuning with the rate limit (run K) made the
+    policy chatter (joint targets 42-47 mrad/step vs 2.9), so the rate limit is a deployment layer only.
+  - Stage 2 (moving base, hand targets only, twist action with placeholder limits 0.6/0.6 m/s, 1 rad/s, lag 0.2 s):
+    runs M, N had a reset bug (target placed relative to the pre-reset base pose); O = M with the fix. O final, far
+    targets (up to ~1.6 m, +-60 deg): 0.58 cm / 5.0 deg, reached in 1.30 s (83%); near: 0.58 cm / 4.9 deg; moving
+    0.69-0.79 cm / 7.8-9.1 deg. Open: the base still drifts ~0.22 m per 5 s on near targets (penalty too weak at
+    low speed). ~5.8 GPU-hours for round 5 + Stage 2.
+  - Commit hashes in BUILD_NOTES were updated after the coordinator's history rewrite (no Co-Authored-By lines).
 
 ## Build
 Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NOTES.md`.
@@ -192,6 +203,8 @@ Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NO
 - Run from `r1pro-wbc/` with `mjlab/.venv/bin/python` (equivalent to `uv run --no-sync` in `mjlab/`). Training logs:
   `logs/rsl_rl/r1pro_hand_pose_fixed_base/`; wandb project `r1pro-wbc` on the company wandb server (this machine is
   logged in). Generated MJCF, target bank, test logs and videos: `outputs/r1pro_wbc/`.
+- Stage 2: `r1pro_wbc/mobile.py` (base joints, twist action, world-frame hand targets), tasks
+  `R1Pro-HandPose-MobileBase(-LowBasePenalty)(-Eval)`, `scripts/warm_start_mobile.py`, `tests/test_mobile_cpu.py`.
 - Model: 18 joints (chassis and finger joints removed), 34 primitive collision shapes in 6 contact groups
   (base/torso/left upper/left lower/right upper/right lower; round 2), 9 excluded neighbor pairs, end-effector sites 0.10 m along -z of the gripper links.
 - Motors: position actuators, URDF torque limits, armature 0.01 (stand-in), kp arms 400/400/400/250/60/60/60 (Taku),
