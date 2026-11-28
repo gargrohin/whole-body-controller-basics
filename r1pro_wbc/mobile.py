@@ -123,12 +123,20 @@ class MobileHandPoseCommand(HandPoseCommand):
 
   def __init__(self, cfg: MobileHandPoseCommandCfg, env: ManagerBasedRlEnv):
     super().__init__(cfg, env)
-    self.base_body = self.robot.find_bodies(("base_link",))[0][0]
+    self.base_joint_ids, _ = self.robot.find_joints(BASE_JOINTS, preserve_order=True)
     self.is_far = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
 
   def _base_pose_w(self) -> tuple[torch.Tensor, torch.Tensor]:
-    d = self.robot.data
-    return d.body_link_pos_w[:, self.base_body], d.body_link_quat_w[:, self.base_body]
+    """base_link's pose from the base joint angles (env origin + x, y; yaw). Read from the
+    joints, not from the body pose: at a reset the joints are written immediately, while body
+    poses are only recomputed at the next forward pass, so a target drawn during the reset
+    would otherwise be placed relative to where the base was before the reset."""
+    q = self.robot.data.joint_pos[:, self.base_joint_ids]
+    pos = self._env.scene.env_origins.clone()
+    pos[:, 0] += q[:, 0]
+    pos[:, 1] += q[:, 1]
+    zero = torch.zeros_like(q[:, 2])
+    return pos, quat_from_euler_xyz(zero, zero, q[:, 2])
 
   def _hand_pose_cmd(self) -> tuple[torch.Tensor, torch.Tensor]:
     d = self.robot.data
