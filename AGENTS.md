@@ -161,6 +161,16 @@ Agreed in principle; each step still gets approved individually.
     new speed penalty (D kept 0.2).
   - No run passes yet. Best of round 3: F. Next: warm-start from D's checkpoint with F's settings (or ramp the speed
     penalties in with a curriculum).
+- 2026-11-28 (build agent, Stage 1 round 4; `docs/BUILD_NOTES.md` "Round 4"):
+  - F's settings + a 0.3 s start ramp, three fixes for the exploration collapse: H warm start from round-2 D
+    (`scripts/warm_start.py`, 3000 it), I speed/velocity penalties ramped in from iteration 2000 to 4000, J action
+    noise floor 0.2 (8000 it each). Commit 91116cc; ~5.4 GPU-hours.
+  - Orientation fixed in all three. Held-out, hold / moving: H 0.53 cm 5.6 deg / 0.55 cm 7.8 deg; I 0.58 / 6.2 and
+    0.61 / 8.6; J 0.62 / 5.9 and 0.62 / 8.6. H and I smooth; J jitters (joint targets 19.6 mrad/step vs ~3).
+  - No run passes the strict mark: self-contact steps I 1 / 2 (H 9 / 2) of 600k / 700k; over-limit steps I 0.035% /
+    0.018% (H 0.046% / 0.023%), many in the first 0.5 s of an episode. Best: I.
+  - Next: joint-target rate limit (0.9 x URDF speed x dt) + 1 s start ramp + inflated shapes for the self-collision
+    penalty, fine-tune I ~1000 it; then Stage 2 (proposal in BUILD_NOTES).
 
 ## Build
 Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NOTES.md`.

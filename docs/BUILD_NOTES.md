@@ -657,3 +657,106 @@ All from commit `91116cc`, 8192 envs, seed 42, launched 2026-11-28 06:21 ET with
 | J | r4J_std_floor_0p2_8192env_8k | R1Pro-HandPose-FixedBase-R4-StdFloor | 8000 | scratch | 2 |
 
 Expected: H ~1 h, I and J ~2 h each (~0.9 s per iteration with three runs at once): ~5 GPU-hours plus evaluations.
+
+Actual: ~0.95 s per iteration with three runs at once; H 0.77 h, I 2.11 h, J 2.11 h: 5.0 GPU-hours of training, plus
+~0.4 for the conversion, dry runs, evaluations and videos, ~5.4 in total (budget ~5).
+
+## Results (round 4)
+
+All three runs finished without NaNs or crashes; none was stopped.
+
+**Training** (mean of the last 100 iterations; errors are episode means against the reference):
+
+| run | iterations / time | final reward | train hand error | action std at it. 100 / 1000 / 2000 / 4000 / end | train orientation at it. 100 / 1000 / 2000 / 4000 / end |
+|---|---|---|---|---|---|
+| H (warm start from D) | 3000 / 0.77 h | 44.8 | 1.17 cm / 8.4° | 0.25 / 0.16 / 0.15 / – / 0.14 | 12° / 10° / 9° / – / 8° |
+| I (penalties ramped in) | 8000 / 2.11 h | 45.6 | 1.16 cm / 9.1° | 0.42 / 0.15 / 0.15 / 0.13 / 0.12 | 57° / 27° / 14° / 11° / 9° |
+| J (noise floor 0.2) | 8000 / 2.11 h | 40.5 | 1.35 cm / 9.9° | 0.70 / 0.20 / 0.20 / 0.20 / 0.20 | – / 57° / 28° / 13° / 10° |
+
+All three fixes worked for orientation: compare round-3 F, the same settings without them, at 37° after 8000
+iterations. In I the noise still fell to ~0.15 by iteration 1000, but with the speed penalties off the policy learned
+orientation (14° by iteration 2000) before the penalties arrived.
+
+**Held-out evaluation** (both tests, 500 envs, same protocol as round 3; a self-contact resets the robot, as in
+training; JSON per checkpoint in `outputs/r1pro_wbc/eval/round4/`):
+
+| checkpoint | hold: pos to target mean/med/p90 (cm) | hold: ori to target mean/med/p90 (deg) | hold: pos/ori to ref mean | move: pos mean/med/p90 (cm) | move: ori mean/med/p90 (deg) | self-collision steps hold / move (targets touched, settled) | steps over URDF speed limit hold / move | torso speed settled (rad/s) | all-joint speed settled | Δa² hold / move | passes |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| r4H_model_1500 | 0.63 / 0.53 / 1.10 | 6.8 / 3.6 / 13.7 | 0.63 / 6.8 | 0.63 / 0.52 / 1.09 | 8.8 / 3.4 / 15.8 | 0.002% / 0.004% (9, 0) | 0.10% / 0.07% | 0.005 | 0.011 | 0.012 / 0.007 | no |
+| r4H_model_2999 | 0.53 / 0.46 / 0.94 | 5.6 / 3.0 / 10.9 | 0.53 / 5.6 | 0.55 / 0.46 / 0.96 | 7.8 / 2.9 / 12.8 | 0.002% / 0.000% (7, 0) | 0.05% / 0.02% | 0.011 | 0.013 | 0.010 / 0.005 | no |
+| r4I_model_4000 | 0.76 / 0.66 / 1.33 | 8.4 / 4.8 / 16.1 | 0.76 / 8.4 | 0.78 / 0.68 / 1.34 | 10.6 / 4.5 / 18.2 | 0.000% / 0.000% (1, 0) | 0.10% / 0.05% | 0.006 | 0.008 | 0.009 / 0.004 | no |
+| r4I_model_7999 | 0.58 / 0.52 / 1.02 | 6.2 / 3.5 / 11.5 | 0.58 / 6.2 | 0.61 / 0.54 / 1.05 | 8.6 / 3.4 / 13.7 | 0.000% / 0.000% (1, 0) | 0.03% / 0.02% | 0.005 | 0.005 | 0.010 / 0.005 | no |
+| r4J_model_4000 | 0.80 / 0.73 / 1.32 | 9.1 / 5.0 / 16.4 | 0.80 / 9.1 | 0.79 / 0.71 / 1.35 | 11.7 / 4.7 / 20.2 | 0.000% / 0.000% (1, 0) | 0.20% / 0.19% | 0.017 | 0.161 | 0.098 / 0.079 | no |
+| r4J_model_7999 | 0.62 / 0.57 / 1.01 | 5.9 / 3.1 / 10.9 | 0.62 / 5.9 | 0.62 / 0.56 / 1.02 | 8.6 / 3.0 / 13.5 | 0.000% / 0.000% (2, 0) | 0.14% / 0.13% | 0.019 | 0.161 | 0.103 / 0.093 | no |
+
+Exact counts (hold test = 600,000 env-steps, move test = 700,000): self-contact steps H 9 / 2, I 1 / 2, J 2 / 1;
+steps with a joint over its URDF speed limit H 277 / 163, I 208 / 124, J 857 / 910. Mean change of the joint
+targets per control step: H 3.1 / 2.8 mrad, I 2.9 / 2.7, J 19.6 / 18.4 (hold / move).
+
+**Findings.**
+- **Precision: all three meet the mark on both tests,** H best (hold 0.53 cm / 5.6°, moving 0.55 cm / 7.8°), I next
+  (0.58 / 6.2°, 0.61 / 8.6°), J (0.62 / 5.9°, 0.62 / 8.6°). p90 ≤ 1.05 cm and ≤ 13.7° everywhere.
+- **Smoothness: H and I are smooth, J is not.** H and I move their joint targets ~3 mrad per step (round-3 F: 2.6;
+  round-2 D: 9.95) and stand still while holding (0.005–0.013 rad/s). J's policy jitters: 19.6 mrad per step,
+  0.16 rad/s joint speed while holding, Δa² 10× higher. Training with the noise forced to ≥ 0.2 left a mean action
+  that wobbles; the floor fixed orientation but not smoothness.
+- **Self-collisions: nearly gone, not zero.** I: one contact step in the hold test (one target), two in the moving
+  test; none in any settle window. H: 9 / 2 steps (7 targets). J: 2 / 1.
+- **Speed limits: nearly met, not zero.** I: 0.035% of hold steps and 0.018% of moving steps have a joint over its
+  URDF limit; H 0.046% / 0.023%; J 0.14% / 0.13%. None of these coincide with a self-contact. Where they happen:
+  - right after an episode start: 82 of I's 208 hold-test events (H 187 of 277, J 816 of 857) fall in the first
+    0.5 s, mostly torso joints 2–3. The 0.3 s start ramp is not enough; the torso still catches up too fast once
+    it ends;
+  - the rest: torso joints 3–4 and the arm joint 3 during large target jumps.
+- **Mid checkpoints** (H 1500, I 4000, J 4000) are already within the precision mark; the finals are better on every
+  measure except J's smoothness.
+
+**Pass mark: no run passes,** only on the two zero-tolerance criteria: a handful of self-contact steps (1–9 in
+600,000) and speed-limit violations in 0.02–0.05% of steps (H, I), most of them in the first 0.5 s of an episode.
+Precision, moving-target tracking and smoothness pass for H and I.
+
+**Best run: I** (F's settings, penalties ramped in from iteration 2000 to 4000, trained from scratch). It has the
+fewest self-contacts (1 / 2 steps), the fewest over-limit steps (0.035% / 0.018%), smooth motion, and precision just
+behind H (0.58 cm / 6.2° hold, 0.61 cm / 8.6° moving). H is the most precise and the cheapest (0.77 h), with a few
+more contacts.
+
+**Videos** of I (`outputs/r1pro_wbc/videos/r4I_model_7999_hold.mp4`, `r4I_model_7999_move.mp4`) and of H
+(`r4H_model_2999_hold.mp4`, `r4H_model_2999_move.mp4`). Joint plots for H: `outputs/r1pro_wbc/plots/r4H_joints_hold_move.png`.
+Motion is smooth; the grippers line up with the target axes. I's two clips (24 s hold, 20 s moving) have no step
+with a joint over its URDF limit (largest joint speed 8.4 and 6.0 rad/s, finite differences). In H's hold video one
+self-contact resets the robot at 9.3 s.
+
+No long evaluation (10k targets) was run, since no run passed.
+
+## What it would take to pass, and whether Stage 1 is done
+
+The remaining failures are a few events in a million steps, and most come from the episode start. Two small changes
+should remove them without retraining from scratch (fine-tune I for ~1000 iterations, ~0.3 GPU-hour):
+1. **A joint-target rate limit in the action**: clamp each control step's change of q* to 0.9 × the URDF speed
+   limit × dt (a safety layer the real robot's joint drivers also apply), plus a longer, S-shaped start ramp (1 s).
+   This targets both the start transient and the jump-time violations.
+2. **A clearance margin for self-collision**: a second, slightly inflated (1–2 cm) set of collision shapes that only
+   feeds the penalty, so the policy keeps a gap instead of grazing.
+
+**Is Stage 1 done?** Not by the letter of the pass mark. In substance the controller does the Stage 1 job:
+- ~0.6 cm / 6–9° on held-out targets, holding and moving;
+- smooth motion, no torso sway;
+- self-contact and speed-limit events at the 10⁻⁵–10⁻⁴ level.
+I'd close it with the short fine-tune above, or accept run I if a few events per million steps are tolerable.
+
+## Proposal for Stage 2 (moving base), once Stage 1 is closed
+
+- **Model:** add planar x, y, yaw joints on base_link, driven by a velocity command (Taku's 3-number base twist:
+  clip(a, −1, 1) × (0.6 m/s, 0.6 m/s, 1.0 rad/s); THEORY.md 5.5) applied directly to the planar joints. No wheel
+  dynamics yet; the swerve kinematics stay outside the policy, as in Taku. The base then has velocity limits and
+  some acceleration limit (a first-order lag), so the policy cannot teleport.
+- **Frames:** everything already lives in base_link's frame, which is the base yaw frame once the base moves (it
+  stays level). Add the base velocity (3) and the footprint command (Δx, Δy in the yaw frame, sin/cos Δψ) to the
+  observations.
+- **Targets:** hand targets in the world. The robot gets a footprint target too, or (simplest first step) the
+  footprint is free and the policy decides when to drive. Sample the hand box farther away (x up to ~1.5 m, ±60°
+  around the robot) so some targets need the base to move.
+- **Training:** warm-start from the Stage 1 winner (new inputs zero-initialized, as in run H), keep the reference
+  filter (with Taku's footprint filter: τ 0.4 s, 0.5 m/s, 2.5 rad/s), the speed terms, self-collision; add a small
+  base-velocity penalty and a base-acceleration penalty. 8192 envs, ~5k iterations, the same hold and moving
+  evaluations with targets that require driving.
