@@ -39,6 +39,8 @@ def main():
   ap.add_argument("--hold-s", type=float, default=None,
                   help="hold each target this long (default: the task's 2.5-4 s)")
   ap.add_argument("--eval-targets", action="store_true", help="use the held-out target bank")
+  ap.add_argument("--move", action="store_true",
+                  help="moving targets (min-jerk paths between held-out poses, as in evaluate.py)")
   args = ap.parse_args()
 
   task = args.task
@@ -47,6 +49,10 @@ def main():
     cfg.commands["hand_pose"].bank = "eval"
   if args.hold_s:
     cfg.commands["hand_pose"].resampling_time_range = (args.hold_s, args.hold_s)
+  if args.move:
+    c = cfg.commands["hand_pose"]
+    c.bank, c.sequential, c.mode = "eval", True, "trajectory"
+    c.targets_per_env, c.resampling_time_range = 100, (1e9, 1e9)
   cfg.scene.num_envs = 1
   cfg.seed = args.seed
   env = ManagerBasedRlEnv(cfg, device="cuda:0")

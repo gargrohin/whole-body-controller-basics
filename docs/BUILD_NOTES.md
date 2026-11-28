@@ -518,3 +518,84 @@ first (no errors, 0.73–0.76 s per iteration).
 | G | r3G_nofilter_speedpen_8192env_8k | R1Pro-HandPose-FixedBase-R3-NoFilter | no | yes | no | 2 | 11-28 04:03 |
 
 Expected ~1.7 h each, ~5 GPU-hours plus evaluations.
+
+Actual: 0.88–0.94 s per iteration with three 8192-env runs at once; G 1.92 h, F 2.04 h, E 2.09 h: 6.05 GPU-hours
+of training, plus ~0.5 for dry runs, the filter check, evaluations and videos, ~6.5 in total (budget ~6).
+
+## Results (round 3)
+
+All three runs finished without NaNs or crashes; none was stopped.
+
+**Training** (mean of the last 100 iterations; errors are episode means against the reference):
+
+| run | train time | final reward | train hand error | action std at it. 500 / 1000 / 7900 | train orientation error at it. 1000 / 4000 / 7900 |
+|---|---|---|---|---|---|
+| E (filter) | 2.09 h | 36.4 | 1.59 cm / 59.0° | 0.18 / 0.14 / 0.12 | 83° / 71° / 59° |
+| F (filter, contact ends episode) | 2.04 h | 38.8 | 1.25 cm / 36.0° | 0.19 / 0.11 / 0.10 | 74° / 65° / 37° |
+| G (no filter) | 1.92 h | 32.5 | 3.01 cm / 49.9° | 0.15 / 0.14 / 0.18 | 85° / 62° / 50° |
+| round-2 D, for comparison | 3.12 h | 40.7 | 2.81 cm / 9.6° | 0.22 / 0.20 / 0.24 | 80° / 35° / 15° |
+
+**Held-out evaluation** (`scripts/evaluate.py --tests hold,move`, 500 envs; hold: 2000 targets, 3 s each, last 1 s;
+move: 4 min-jerk segments per env, every step while moving, peak target speed 0.62 m/s; JSON per checkpoint in
+`outputs/r1pro_wbc/eval/round3/`). Round-2 D re-evaluated with the same script. "Settled" speeds are mean |q̇| during
+the hold windows. In F's evaluation a self-contact also ends the episode (the robot is reset), as in its training.
+
+| checkpoint | hold: pos to target mean/med/p90 (cm) | hold: ori to target mean/med/p90 (deg) | hold: pos/ori to ref mean | move: pos mean/med/p90 (cm) | move: ori mean/med/p90 (deg) | self-collision steps hold / move (targets touched, settled) | steps over URDF speed limit hold / move | torso speed settled (rad/s) | all-joint speed settled | Δa² hold / move | passes |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| r2D_model_14999 | 0.76 / 0.65 / 1.20 | 4.9 / 3.2 / 9.1 | 0.76 / 4.9 | 0.97 / 0.79 / 1.55 | 7.5 / 3.5 / 11.9 | 0.009% / 0.148% (11, 0) | 5.42% / 2.03% | 0.003 | 0.031 | 0.189 / 0.029 | no |
+| r3E_model_7999 | 0.71 / 0.62 / 1.17 | 58.0 / 40.2 / 141.4 | 0.71 / 58.0 | 0.69 / 0.62 / 1.15 | 57.3 / 39.8 / 137.4 | 0.028% / 0.031% (1, 1) | 0.30% / 0.25% | 0.001 | 0.002 | 0.025 / 0.019 | no |
+| r3F_model_7999 | 0.80 / 0.73 / 1.32 | 32.9 / 24.8 / 63.5 | 0.80 / 32.9 | 0.81 / 0.74 / 1.32 | 32.9 / 23.4 / 66.4 | 0.002% / 0.005% (8, 0) | 0.07% / 0.06% | 0.002 | 0.004 | 0.017 / 0.013 | no |
+| r3G_model_7999 | 0.74 / 0.69 / 1.18 | 43.2 / 33.1 / 90.1 | 0.74 / 43.2 | 0.93 / 0.85 / 1.54 | 42.6 / 31.1 / 92.2 | 0.007% / 0.018% (5, 0) | 0.57% / 0.09% | 0.002 | 0.015 | 0.090 / 0.009 | no |
+
+Mean change of the joint targets per step: D 9.95 mrad (hold) / 4.82 (move); E 2.73 / 2.40; F 2.61 / 2.36; G 5.73 /
+2.09.
+
+**Findings.**
+- **Position: excellent in all runs.** Hold-test error to the target 0.71–0.80 cm mean, p90 ≤ 1.32 cm; while moving
+  0.69–0.93 cm, p90 ≤ 1.54 cm (D: 0.97 cm). With the filter (E, F) the moving error is lower than the hold error's
+  p90 and lower than D's.
+- **Orientation: failed in all round-3 runs.** 33° (F), 43° (G) and 58° (E) mean in the hold test, against 4.9° for
+  D; the same while moving. The training curves show why: the action noise (std) collapsed from 0.3 to 0.10–0.14
+  within the first 1000 iterations in all three runs, while D's stayed at 0.19–0.24. At the start, random actions
+  with the round-2 action scales spin joints far beyond their speed limits, so the new speed penalty dominates and
+  PPO shrinks the noise before the policy has learned to turn the hands. Position recovers anyway, orientation only
+  slowly: it was still improving at the end (F: 49° at 6000 → 37° at 7900).
+- **Smoothness and speed limits: much better.** Steps with any joint over its URDF speed limit: 5.4% → 0.07% (F),
+  0.30% (E), 0.57% (G) in the hold test. The raw action changes 7–11 times less per step with the filter (Δa² 0.017
+  F, 0.025 E vs 0.189 D); the joint targets move 3.6× less per step (2.6 vs 9.95 mrad). The torso is still while
+  holding in all runs (0.001–0.002 rad/s); no sway. The filter halves the target motion per step compared to G in the
+  hold test (2.6 vs 5.7 mrad) and cuts Δa² by 4–5×.
+- **Self-collisions: fewer, not zero.** Hold test: 0.002% of steps (F) vs 0.009% (D); 8 of 2000 targets for F, none
+  in a settle window. Moving: F 0.005% vs D 0.148%. Ending the episode on contact (F) helped compared with the
+  penalty alone (E 0.028%, G 0.007%). E has one target with a contact inside the settle window.
+- **The remaining over-limit steps** in F's video: the first 0.1 s after reset (torso joints 2–3 at 3–4.7 rad/s vs
+  2.5) and one self-contact reset at 9.5 s.
+- **What the filter buys (E/F vs G):** smoother commands (above) and lower moving-target error (0.69–0.81 vs
+  0.93 cm); orientation was worse in E than in G, so that comparison is confounded by the exploration collapse.
+
+**Pass mark: no run passes.** Round-2 D meets the precision mark but not the speed-limit or self-collision ones;
+round-3 F meets the smoothness one and nearly the speed and collision ones, but not orientation.
+
+**Best run: F** (filter + speed terms + contact ends the episode): best orientation of round 3 (32.9° hold), fewest
+over-limit steps (0.07%), fewest self-contacts, smoothest actions, position 0.80 cm hold / 0.81 cm moving.
+
+**Videos** (`outputs/r1pro_wbc/videos/`): `r3F_model_7999_hold.mp4` (held-out jump-and-hold, 3 s per target) and
+`r3F_model_7999_move.mp4` (held-out moving targets). Motion is smooth (joint plots:
+`outputs/r1pro_wbc/plots/r3F_joints_hold_move.png`). The gripper reaches each target point but is often visibly
+turned away from the target axes. In the hold video a self-contact at 9.5 s resets the robot (F's termination).
+
+## What to change next (round 3)
+
+1. **Keep exploration alive while the speed terms are on.** Either bring the speed and velocity penalties in with a
+   curriculum (mjlab's curriculum manager: weight 0 for the first ~2000 iterations, then ramp up), or warm-start from
+   D's checkpoint (it already orients well; the 12 new reference-velocity inputs get zero initial weights) and
+   fine-tune with F's settings. The warm start is the cheaper bet: D's precision plus F's smoothness in a few
+   thousand iterations.
+2. Keep F's settings: filter, speed terms, −50 penalty plus episode end on self-contact.
+3. A gentler start after reset (the first 0.1 s exceeds the torso speed limit): start the reference at the hand and
+   also limit the first joint targets, or randomize the reset pose so starts are not always from the same pose.
+4. Then: longer evaluation of the winner, domain randomization, the moving base.
+
+**Is Stage 1 done?** Not yet. Each part of the pass mark has been met by some run (D: precision; F: smoothness,
+speed limits within 0.07%, nearly no self-contact), but no single policy meets all of them. One more short round
+(warm start from D with F's settings, ~2–3 GPU-hours) should close it.

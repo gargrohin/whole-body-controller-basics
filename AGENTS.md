@@ -150,6 +150,17 @@ Agreed in principle; each step still gets approved individually.
     hands hold; settled joint speed 0.001 -> 0.1-0.2 rad/s); ~5-8% of steps exceed URDF joint velocity limits
     (wrists up to ~60 rad/s right after target jumps; no velocity limits in sim).
   - Next: reference filter, joint-velocity/posture penalty, stronger self-collision penalty, then DR and the base.
+- 2026-11-28 (build agent, Stage 1 round 3; `docs/BUILD_NOTES.md` "Round 3"):
+  - Added the Taku-style reference filter (tau 0.2 s, caps 1.0 m/s and 2.5 rad/s, pass-through 2.5 cm / 0.1 rad),
+    joint-speed (above 90% of URDF limits), joint and torso velocity penalties, self-collision -50, a moving-target
+    test in `scripts/evaluate.py`. Runs E (filter), F (filter + contact ends episode), G (no filter): 8192 envs,
+    8000 iterations each, from commit 61131b1, ~6.5 GPU-hours in total.
+  - Held-out: position 0.7-0.8 cm (hold and moving, better than round-2 D); smooth (over-limit steps 5.4% -> 0.07%
+    for F, action change 7-11x lower, no torso sway); self-contacts fewer (F 0.002% of steps). But orientation
+    failed: 33-58 deg (D: 4.9). Cause: action noise collapsed to 0.10-0.14 in the first 1000 iterations under the
+    new speed penalty (D kept 0.2).
+  - No run passes yet. Best of round 3: F. Next: warm-start from D's checkpoint with F's settings (or ramp the speed
+    penalties in with a curriculum).
 
 ## Build
 Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NOTES.md`.
@@ -171,6 +182,8 @@ Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NO
   - rsl_rl 5.5 with the wandb logger prints no per-iteration text; read the tfevents file in the run dir or wandb.
   - MuJoCo Warp prints many "iterations/linesearch limit reached" warnings during training (solver 10/20 iterations,
     as in mjlab's G1 tasks); not investigated yet.
+  - With a self-collision termination active in the play/eval config (run F), a contact resets the robot during
+    evaluation and videos too.
   - zsh: an unmatched glob in a test (`[ -e dir/*/x ]`, `ls a*/b`) prints "no matches found" instead of failing
     quietly; resolve the directory first.
   - In mjlab the fixed base hangs from a mocap body, so base_link's weld body is the mocap body, not the world.
