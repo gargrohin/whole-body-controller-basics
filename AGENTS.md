@@ -136,6 +136,12 @@ Agreed in principle; each step still gets approved individually.
   - Videos in `outputs/r1pro_wbc/videos/` (default pose; 500-iteration policy: hand error mean 64 cm).
   - Open questions for the user: target workspace (bank covers all around the robot, 54% behind the base origin),
     torso gains vs the real robot's interface, real armature/gripper travel, longer training budget.
+- 2026-11-28 (build agent, Stage 1 round 2; details in `docs/BUILD_NOTES.md` "Round 2"):
+  - Targets now UMI-style (both hands in x 0.2-0.9, |y|<=0.6, z 0.6-1.4 m, base frame), narrowed sampling ranges,
+    0.18% kept; held-out `eval` bank; per-joint action scales (|a| <= ~3 for every target); arms split into
+    upper/lower contact groups (same-arm collisions); `scripts/evaluate.py` (pass mark: < 3 cm, < 10 deg, no
+    self-collisions). CPU checks all pass.
+  - Runs A-D launched 00:43-00:44 ET on GPUs 0-3 from commit e79dfac (run cards in BUILD_NOTES).
 
 ## Build
 Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NOTES.md`.
@@ -148,8 +154,8 @@ Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NO
 - Run from `r1pro-wbc/` with `mjlab/.venv/bin/python` (equivalent to `uv run --no-sync` in `mjlab/`). Training logs:
   `logs/rsl_rl/r1pro_hand_pose_fixed_base/`; wandb project `r1pro-wbc` on the company wandb server (this machine is
   logged in). Generated MJCF, target bank, test logs and videos: `outputs/r1pro_wbc/`.
-- Model: 18 joints (chassis and finger joints removed), 34 primitive collision shapes in 4 contact groups
-  (base/torso/left/right), 9 excluded neighbor pairs, end-effector sites 0.10 m along -z of the gripper links.
+- Model: 18 joints (chassis and finger joints removed), 34 primitive collision shapes in 6 contact groups
+  (base/torso/left upper/left lower/right upper/right lower; round 2), 9 excluded neighbor pairs, end-effector sites 0.10 m along -z of the gripper links.
 - Motors: position actuators, URDF torque limits, armature 0.01 (stand-in), kp arms 400/400/400/250/60/60/60 (Taku),
   torso 2000/2000/2000/400, kv = 2*sqrt(kp*I) with I the joint inertia at the default pose.
 - Gotchas found:
@@ -157,6 +163,8 @@ Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NO
   - rsl_rl 5.5 with the wandb logger prints no per-iteration text; read the tfevents file in the run dir or wandb.
   - MuJoCo Warp prints many "iterations/linesearch limit reached" warnings during training (solver 10/20 iterations,
     as in mjlab's G1 tasks); not investigated yet.
+  - zsh: an unmatched glob in a test (`[ -e dir/*/x ]`, `ls a*/b`) prints "no matches found" instead of failing
+    quietly; resolve the directory first.
   - In mjlab the fixed base hangs from a mocap body, so base_link's weld body is the mocap body, not the world.
   - EGL rendering inside the MuJoCo Warp process (mjlab `render_mode="rgb_array"`) aborts in mjr_readPixels;
     `scripts/record_video.py` saves the trajectory and renders it in a separate plain-MuJoCo process.
