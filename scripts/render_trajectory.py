@@ -25,11 +25,15 @@ ACTUATED = [f"torso_joint{i}" for i in range(1, 5)] + [
 AXIS_COLORS = ((1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1))
 
 
-def build_model() -> mujoco.MjModel:
+def build_model(mobile_base: bool = False) -> mujoco.MjModel:
   spec = mjcf.get_spec()
+  if mobile_base:
+    from r1pro_wbc import mobile
+
+    mobile.add_base_joints(spec)
   w = spec.worldbody
   w.add_light(pos=(0, 0, 3.5), dir=(0, 0, -1))
-  w.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=(3, 3, 0.1), rgba=(0.85, 0.85, 0.8, 1))
+  w.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=(8, 8, 0.1), rgba=(0.85, 0.85, 0.8, 1))
   for side in ("left", "right"):
     b = w.add_body(name=f"{side}_target", mocap=True)
     for k, c in enumerate(AXIS_COLORS):
@@ -44,7 +48,8 @@ def build_model() -> mujoco.MjModel:
 
 def main():
   traj, out = np.load(sys.argv[1]), sys.argv[2]
-  m = build_model()
+  mobile_base = "base_pos" in traj
+  m = build_model(mobile_base)
   d = mujoco.MjData(m)
   qadr = [m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j)] for j in ACTUATED]
   mocap = [m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{s}_target")]
@@ -56,6 +61,10 @@ def main():
   frames = []
   for t in range(len(traj["joint_pos"])):
     d.qpos[qadr] = traj["joint_pos"][t]
+    if mobile_base:
+      for k, j in enumerate(("base_x", "base_y", "base_yaw")):
+        d.qpos[m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j)]] = traj["base_pos"][t, k]
+      cam.lookat[:] = (traj["base_pos"][t, 0] + 0.1, traj["base_pos"][t, 1], 1.0)
     for k in range(2):
       d.mocap_pos[mocap[k]] = traj["target_pos"][t, k]
       d.mocap_quat[mocap[k]] = traj["target_quat"][t, k]
