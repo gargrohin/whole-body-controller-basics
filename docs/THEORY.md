@@ -416,8 +416,26 @@ fixed, small amount of math. The cost doesn't depend on how detailed the robot's
 On a GPU this matters even more. Thousands of robot copies run the same simple formula side by side, while mesh
 searches take different amounts of work from case to case, so the fast copies end up waiting for the slow ones.
 
-The price: boxes and capsules only roughly match the real shape. For deciding whether an arm hits the torso, that is
-good enough.
+**The tradeoffs.** Simple shapes only roughly match the real robot, and that has costs:
+
+- **Too big or too small.** If a box is bigger than the real part, the policy thinks it hits things when it
+  wouldn't, so it learns to stay away, and loses some of the workspace (for example, the hands can't come as close to
+  each other or to the chest). If a box is smaller, the policy may learn motions that collide on the real robot. The
+  usual choice is to make shapes slightly bigger, for safety.
+- **Touching objects.** For grasping, the exact shape of the gripper and fingers matters: a box doesn't grip like real
+  fingers. Our first stage doesn't grasp (the fingers are locked), so boxes are fine. A later stage that handles
+  objects may need more accurate shapes for the gripper, even if the rest of the robot stays simple.
+- **Which pairs can collide.** Skipping pairs that can never touch saves time, but skipping a pair that can touch
+  means the simulator lets those parts pass through each other, and the policy may learn to use that. The builder
+  noted one such gap: the gripper against its own upper arm is not checked yet.
+- **Manual work.** Someone has to fit the shapes, and mistakes are silent.
+
+**Middle grounds.** A mesh can be simplified (fewer triangles), or split into a few convex pieces, a common option
+called convex decomposition. These are more accurate than boxes and cheaper than the full mesh. A model can also mix
+them: simple shapes for most of the body, more detail only where it matters, such as the fingers.
+
+The detailed meshes are still useful for looks: they stay in the model as visual-only shapes, which cost nothing in
+the physics and are only used when rendering videos.
 
 ## 3.4 Why a GPU
 
