@@ -31,6 +31,16 @@ EFFORT_LIMIT = {
   },
 }
 
+# Joint speed limits from the URDF <limit velocity>, rad/s.
+VELOCITY_LIMIT = {
+  **{j: 2.5 for j in TORSO_JOINTS},
+  **{
+    f"{s}_arm_joint{i}": v
+    for s in ("left", "right")
+    for i, v in zip(range(1, 8), (7.1209, 7.1209, 8.3776, 8.3776, 10.472, 10.472, 10.472))
+  },
+}
+
 # Rotor inertia felt at each joint (kg*m^2). The R1 Pro's real value is unknown; this is a
 # stand-in of the same size as the G1's 7520 motors (THEORY.md 2.1, 2.4). It keeps the light
 # wrist links from making the joint-space dynamics too fast for the 5 ms physics step.

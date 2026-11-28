@@ -17,6 +17,7 @@ from mjlab.managers.termination_manager import TerminationTermCfg
 from mjlab.scene import SceneCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.sim import MujocoCfg, SimulationCfg
+from mjlab.tasks.manipulation import mdp as manipulation_mdp
 from mjlab.tasks.velocity import mdp as velocity_mdp
 from mjlab.terrains import TerrainEntityCfg
 from mjlab.utils.noise import UniformNoiseCfg as Unoise
@@ -55,10 +56,33 @@ PRECISE_EXTRA_REWARDS = {
   "hand_ori_precise": (0.5, 0.15),  # rad
 }
 
+# Round 3 terms (runs E, F, G), on top of the precise recipe: joint speed and torso
+# regularizers, and a stronger self-collision penalty (replaces REWARD_WEIGHTS' -5).
+ROUND3_REWARDS = {
+  # (|qdot| - 0.9 x URDF limit)^2 summed over joints, where positive. The tracking terms earn
+  # at most 4.5 per step (before the dt factor): 1 rad/s over the soft limit costs 0.5,
+  # 3 rad/s over costs as much as perfect tracking earns, 10 rad/s over costs 11 times more.
+  "joint_speed_over_limit": -0.5,
+  "joint_vel": -1e-3,  # sum of qdot^2 over all 18 joints
+  "torso_vel": -0.05,  # sum of qdot^2 over the 4 torso joints (against the torso sway)
+  "self_collision": -50.0,
+}
+SPEED_LIMIT_FRACTION = 0.9
+
 COMMAND = "hand_pose"
 
 
-def r1pro_hand_pose_env_cfg(play: bool = False, precise: bool = False) -> ManagerBasedRlEnvCfg:
+def r1pro_hand_pose_env_cfg(
+  play: bool = False,
+  precise: bool = False,
+  round3: bool = False,
+  ref_filter: bool = False,
+  collision_termination: bool = False,
+) -> ManagerBasedRlEnvCfg:
+  """precise: the extra fine kernels (round 2, run D). round3: joint-speed and torso
+  regularizers, stronger self-collision penalty, and the reference velocity observation.
+  ref_filter: Taku-style reference filter on the targets. collision_termination: a
+  robot-robot contact above 10 N ends the episode."""
   cmd = {"command_name": COMMAND}
 
   actor_terms = {
@@ -72,6 +96,8 @@ def r1pro_hand_pose_env_cfg(play: bool = False, precise: bool = False) -> Manage
     ),
     "actions": ObservationTermCfg(func=envs_mdp.last_action),
   }
+  if round3:
+    actor_terms["ref_vel"] = ObservationTermCfg(func=mdp.ref_velocity, params=cmd)
   # Critic: the same without noise, plus the motor torques (as a fraction of their limit).
   critic_terms = {
     **{k: ObservationTermCfg(func=v.func, params=v.params) for k, v in actor_terms.items()},
@@ -93,7 +119,8 @@ def r1pro_hand_pose_env_cfg(play: bool = False, precise: bool = False) -> Manage
 
   commands = {
     COMMAND: HandPoseCommandCfg(
-      entity_name="robot", resampling_time_range=RESAMPLE_TIME_S, debug_vis=True
+      entity_name="robot", resampling_time_range=RESAMPLE_TIME_S, debug_vis=True,
+      filter=ref_filter,
     )
   }
 
@@ -148,6 +175,18 @@ def r1pro_hand_pose_env_cfg(play: bool = False, precise: bool = False) -> Manage
     for name, (weight, std) in PRECISE_EXTRA_REWARDS.items():
       func = mdp.hand_position_exp if "pos" in name else mdp.hand_orientation_exp
       rewards[name] = RewardTermCfg(func=func, weight=weight, params={**cmd, "std": std})
+  if round3:
+    r3 = ROUND3_REWARDS
+    rewards["joint_speed_over_limit"] = RewardTermCfg(
+      func=mdp.joint_speed_over_limit_sq, weight=r3["joint_speed_over_limit"],
+      params={"fraction": SPEED_LIMIT_FRACTION},
+    )
+    rewards["joint_vel"] = RewardTermCfg(func=envs_mdp.joint_vel_l2, weight=r3["joint_vel"])
+    rewards["torso_vel"] = RewardTermCfg(
+      func=envs_mdp.joint_vel_l2, weight=r3["torso_vel"],
+      params={"asset_cfg": SceneEntityCfg("robot", joint_names=robot.TORSO_JOINTS)},
+    )
+    rewards["self_collision"].weight = r3["self_collision"]
 
   # Contacts between any two robot geoms (the collision shapes only allow the pairs chosen
   # in mjcf.py). history_length = decimation, so contacts in either physics step count.
@@ -164,6 +203,11 @@ def r1pro_hand_pose_env_cfg(play: bool = False, precise: bool = False) -> Manage
   terminations = {
     "time_out": TerminationTermCfg(func=envs_mdp.time_out, time_out=True),
   }
+  if collision_termination:
+    terminations["self_collision"] = TerminationTermCfg(
+      func=manipulation_mdp.illegal_contact,
+      params={"sensor_name": "self_collision", "force_threshold": 10.0},
+    )
 
   metrics = {
     "hand_pos_error_cm": MetricsTermCfg(func=mdp.hand_position_error_cm, params=cmd),

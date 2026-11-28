@@ -43,7 +43,24 @@ def actuator_torque_fraction(
   return force / limit
 
 
+def ref_velocity(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
+  """Reference linear and angular velocity of both hands (12), base frame."""
+  return _cmd(env, command_name).ref_velocity_obs()
+
+
 # -- rewards ---------------------------------------------------------------------------
+
+
+def joint_speed_over_limit_sq(
+  env: ManagerBasedRlEnv, fraction: float, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
+) -> torch.Tensor:
+  """Sum over joints of (|qdot| - fraction * URDF speed limit)^2 where positive, (rad/s)^2."""
+  asset = env.scene[asset_cfg.name]
+  ids, _ = asset.find_joints(robot.ACTUATED_JOINTS, preserve_order=True)
+  lim = torch.tensor([robot.VELOCITY_LIMIT[j] for j in robot.ACTUATED_JOINTS],
+                     device=env.device)
+  excess = (asset.data.joint_vel[:, ids].abs() - fraction * lim).clamp(min=0.0)
+  return excess.square().sum(-1)
 
 
 def hand_position_exp(env: ManagerBasedRlEnv, command_name: str, std: float) -> torch.Tensor:
