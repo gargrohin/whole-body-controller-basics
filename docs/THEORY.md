@@ -643,6 +643,39 @@ mjlab's G1 tracking settings (`rl_cfg.py:12-45`):
 policy improves. mjlab has a curriculum manager (`mjlab/src/mjlab/managers/curriculum_manager.py`); the velocity
 task uses one (`mjlab/src/mjlab/tasks/velocity/mdp/curriculums.py`).
 
+## 4.8 The network: why a small MLP
+
+The controller is a small fully connected network (an MLP): three hidden layers of 512, 256 and 128 units with ELU
+activations, about 220,000 parameters. The critic has the same shape. Nobody tuned this for the R1 Pro; we copied a
+shape with a long track record.
+
+**Where the choice comes from:**
+
+| Source | Network |
+|---|---|
+| legged_gym, the open-source code released with Rudin et al. 2021 (arXiv 2109.11978) | 512 → 256 → 128, ELU (its default PPO config) |
+| mjlab's G1 motion-tracking task (`mjlab/src/mjlab/tasks/tracking/config/g1/rl_cfg.py:13-27`) | the same |
+| Taku, the controller from the X post (`policy.json`, Lesson 5) | the same, 172 inputs → 21 outputs |
+| PolicyIK (2611.05372) | smaller: two layers of 256 |
+| COWBOY's grasping experts (2610.28948) | 512 → 256 → 128 → 64 |
+
+**Why such a small network is normal here:**
+- **The input is a short list of numbers,** around a hundred: targets, joint angles, speeds. There are no images.
+  The mapping from these to joint targets is smooth and fairly simple.
+- **It runs on the robot 100 times a second.** A small network takes well under a millisecond on a CPU.
+- **PPO trains small networks quickly and stably,** and with thousands of simulated robots the limit is usually the
+  reward and the training targets, not the network's size.
+
+**When bigger or different networks are used:**
+- **SONIC (2511.07820)** uses networks of up to 42M parameters, because it learns to copy hundreds of hours of very
+  different human motions. A broader task needs a bigger network.
+- **2609.18930** adds a small sequence model (a Transformer and a GRU) that reads the last few observations. It reports
+  88% success with it and 70% without, because the history helps the controller infer things it can't measure
+  directly (Lesson 6.3).
+
+Whether a bigger network or a history model helps the R1 Pro is an open question we can test later. Our Stage 1
+results suggest the plain MLP is enough for the fixed-base case.
+
 ---
 
 # Lesson 5: the Taku controller, piece by piece
