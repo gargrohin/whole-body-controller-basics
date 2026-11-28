@@ -402,6 +402,23 @@ Checking which shapes touch is the most expensive part of each step. The robot's
 meshes for this, which is slow, and they even overlapped each other at rest. So for training we replace them with
 simple boxes and capsules. The builder did this: no overlaps, and about 8× faster.
 
+**Why meshes are slow.** A mesh is a surface made of many small triangles. The R1 Pro's collision meshes have about
+400,000 corner points in total. To decide whether two meshes touch, and where, the simulator has to search over their
+shapes for the closest pair of points. That search takes many small steps, and it gets slower the more detailed the
+shapes are. It is repeated for every pair of parts that might touch, at every step, for every robot copy.
+
+**Why simple shapes are fast.** A sphere is just a center and a radius. Two spheres touch when the distance between
+their centers is less than the sum of their radii: one formula, no search. A capsule (a cylinder with rounded ends)
+is a line segment plus a radius, so two capsules touch when the closest distance between their two segments is less
+than the sum of their radii; there is a direct formula for that too. Boxes take a little more work but are still a
+fixed, small amount of math. The cost doesn't depend on how detailed the robot's real shape is.
+
+On a GPU this matters even more. Thousands of robot copies run the same simple formula side by side, while mesh
+searches take different amounts of work from case to case, so the fast copies end up waiting for the slow ones.
+
+The price: boxes and capsules only roughly match the real shape. For deciding whether an arm hits the torso, that is
+good enough.
+
 ## 3.4 Why a GPU
 
 PPO needs millions of samples. A GPU runs thousands of copies of the robot side by side, each in its own world, so
