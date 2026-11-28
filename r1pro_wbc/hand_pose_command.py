@@ -53,7 +53,7 @@ class HandPoseCommand(CommandTerm):
     )
     self.site_ids = torch.tensor(site_ids, device=self.device, dtype=torch.long)
 
-    bank = targets.load_bank()
+    bank = targets.load_bank(cfg.bank)
     self.bank_pos = torch.tensor(bank["pos"], device=self.device)  # (N, 2, 3)
     self.bank_quat = torch.tensor(bank["quat"], device=self.device)  # (N, 2, 4)
 
@@ -104,7 +104,12 @@ class HandPoseCommand(CommandTerm):
   # -- CommandTerm hooks ---------------------------------------------------------------
 
   def _resample_command(self, env_ids: torch.Tensor) -> None:
-    idx = torch.randint(0, self.bank_pos.shape[0], (len(env_ids),), device=self.device)
+    n_bank = self.bank_pos.shape[0]
+    if self.cfg.sequential:
+      # Fixed order for evaluation: env i's k-th target is bank entry i * targets_per_env + k.
+      idx = (env_ids * self.cfg.targets_per_env + self.command_counter[env_ids]) % n_bank
+    else:
+      idx = torch.randint(0, n_bank, (len(env_ids),), device=self.device)
     self.target_pos_b[env_ids] = self.bank_pos[idx]
     self.target_quat_b[env_ids] = self.bank_quat[idx]
     self.ref_pos_b[env_ids] = self.target_pos_b[env_ids]
@@ -137,6 +142,12 @@ class HandPoseCommand(CommandTerm):
 @dataclass(kw_only=True)
 class HandPoseCommandCfg(CommandTermCfg):
   entity_name: str = "robot"
+  bank: str = "train"
+  """Which target bank to draw from: "train" or "eval" (held-out, see targets.py)."""
+  sequential: bool = False
+  """Draw bank entries in a fixed order instead of at random (for evaluation)."""
+  targets_per_env: int = 1000
+  """With sequential: how many consecutive bank entries each environment owns."""
 
   def build(self, env: ManagerBasedRlEnv) -> HandPoseCommand:
     return HandPoseCommand(self, env)

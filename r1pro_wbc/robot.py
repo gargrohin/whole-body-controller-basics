@@ -72,8 +72,24 @@ DEFAULT_JOINT_POS = {
   "right_arm_joint4": -1.0,
 }
 
-# Action scale: q_target = q_default + scale * action (Taku's values, THEORY.md 5.5).
-ACTION_SCALE = {**{j: 0.3 for j in TORSO_JOINTS}, r".*_arm_joint\d": 0.5}
+# Action scale: q_target = q_default + scale * action (THEORY.md 4.2). Round 2: chosen so that
+# every target in the training bank needs |action| <= ~3 (and 95% of them <= ~2.5) to command
+# its joint angles: scale = (largest |q - q_default| over the bank) / 3, rounded up to 0.05, and
+# never below Taku's values (0.3 torso, 0.5 arms, THEORY.md 5.5). With Taku's scales the torso
+# joints 2-3 and the arm joints 3 and 5 needed |action| up to 4-6.
+ACTION_SCALE = {
+  "torso_joint1": 0.35,
+  "torso_joint2": 0.6,
+  "torso_joint3": 0.45,
+  "torso_joint4": 0.3,
+  r"(left|right)_arm_joint1": 0.65,
+  r"(left|right)_arm_joint2": 0.5,
+  r"(left|right)_arm_joint3": 0.7,
+  r"(left|right)_arm_joint4": 0.5,
+  r"(left|right)_arm_joint5": 0.7,
+  r"(left|right)_arm_joint6": 0.5,
+  r"(left|right)_arm_joint7": 0.5,
+}
 
 # Joint limits are softened to 90% of their range for the joint-limit penalty.
 SOFT_JOINT_LIMIT_FACTOR = 0.9

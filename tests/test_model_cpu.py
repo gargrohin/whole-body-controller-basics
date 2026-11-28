@@ -175,6 +175,23 @@ def main():
   for p, c in cnt.most_common(6):
     print(f"  {p[0]} <-> {p[1]}: {100 * c / 3000:.0f}%")
   check(max(cnt.values()) / 3000 < 0.9, "no pair touches in (almost) every configuration")
+  # Same-arm pairs (lower arm vs own upper arm) can only meet with the elbow strongly bent.
+  same = sum(c for p, c in cnt.items() if p[0].split("/")[-1].split("_")[0]
+             == p[1].split("/")[-1].split("_")[0] and "arm" in p[0] and "arm" in p[1])
+  elbow = [qadr[robot.ACTUATED_JOINTS.index(f"{s}_arm_joint4")] for s in ("left", "right")]
+  hits = 0
+  for _ in range(2000):
+    d.qpos[qadr] = rng.uniform(lo, hi)
+    d.qpos[elbow] = m.jnt_range[[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT,
+                                 f"robot/{s}_arm_joint4") for s in ("left", "right")], 0]
+    mujoco.mj_forward(m, d)
+    for (b1, b2), _ in contact_pairs(m, d):
+      s1, s2 = b1.split("/")[-1], b2.split("/")[-1]
+      if s1.split("_")[0] == s2.split("_")[0] and s1.split("_")[0] in ("left", "right"):
+        hits += 1
+        break
+  print(f"  same-arm contacts (lower arm vs own upper arm): {same} in 3000 random configurations; "
+        f"{hits} of 2000 with both elbows fully bent")
 
   print("[6] CPU speed (one core, default pose, 2000 steps)")
   mujoco.mj_resetData(m, d)

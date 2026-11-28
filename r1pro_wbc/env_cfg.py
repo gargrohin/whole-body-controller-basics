@@ -48,10 +48,17 @@ REWARD_WEIGHTS = {
   "torque": (-1e-5, None),  # sum of squared motor torques, N^2*m^2
 }
 
+# Extra terms for the "-Precise" variant (round 2, run D): a tighter position kernel and a
+# tighter orientation kernel on top of the ones above, to push toward cm / few-degree accuracy.
+PRECISE_EXTRA_REWARDS = {
+  "hand_pos_precise": (1.0, 0.03),  # m
+  "hand_ori_precise": (0.5, 0.15),  # rad
+}
+
 COMMAND = "hand_pose"
 
 
-def r1pro_hand_pose_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+def r1pro_hand_pose_env_cfg(play: bool = False, precise: bool = False) -> ManagerBasedRlEnvCfg:
   cmd = {"command_name": COMMAND}
 
   actor_terms = {
@@ -137,6 +144,10 @@ def r1pro_hand_pose_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     ),
     "torque": RewardTermCfg(func=envs_mdp.joint_torques_l2, weight=w["torque"][0]),
   }
+  if precise:
+    for name, (weight, std) in PRECISE_EXTRA_REWARDS.items():
+      func = mdp.hand_position_exp if "pos" in name else mdp.hand_orientation_exp
+      rewards[name] = RewardTermCfg(func=func, weight=weight, params={**cmd, "std": std})
 
   # Contacts between any two robot geoms (the collision shapes only allow the pairs chosen
   # in mjcf.py). history_length = decimation, so contacts in either physics step count.

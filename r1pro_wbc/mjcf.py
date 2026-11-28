@@ -47,21 +47,25 @@ EE_SITES = {"left": "left_ee_site", "right": "right_ee_site"}
 
 # Contact groups. Two geoms touch only if (contype1 & conaffinity2) or (contype2 & conaffinity1).
 # Each group has its own contype bit and lists the other groups in conaffinity, so a group never
-# collides with itself (no contacts inside one arm or inside the torso), and every pair of
-# different groups does: arm-arm, arm-torso, arm-base, torso-base.
-# The ground plane (contype=conaffinity=1) then also touches every group; the base shapes are
-# kept above the floor so the fixed chassis never touches it.
-_BITS = {"base": 1, "torso": 2, "left": 4, "right": 8}
+# collides with itself, and every pair of different groups does. Each arm is split in two
+# groups: the upper arm (links 1-4: shoulder, upper arm, elbow) and the lower arm (links 5-7,
+# gripper, fingers, camera). So the forearm and gripper can hit their own upper arm and shoulder,
+# both arms can hit each other, the torso and the base, and the torso can hit the base. Shapes
+# inside one group (neighbors along the chain) never touch. The ground plane
+# (contype=conaffinity=1) touches every group; the base shapes are kept above the floor so the
+# fixed chassis never touches it.
+_GROUP_NAMES = ("base", "torso", "left_upper", "left_lower", "right_upper", "right_lower")
+_BITS = {g: 1 << i for i, g in enumerate(_GROUP_NAMES)}
 COLLISION_GROUPS = {
   g: (bit, sum(b for k, b in _BITS.items() if k != g)) for g, bit in _BITS.items()
 }
 
 
 def _group_of(body: str) -> str | None:
-  if body.startswith("left_"):
-    return "left"
-  if body.startswith("right_"):
-    return "right"
+  for side in ("left", "right"):
+    if body.startswith(f"{side}_"):
+      upper = re.match(rf"^{side}_arm_link[1-4]$", body) is not None
+      return f"{side}_upper" if upper else f"{side}_lower"
   if body.startswith(("torso_link", "head_link")):
     return "torso"
   if body in ("base_link", "lidar_chassis_left_link") or body.startswith("steer_motor_link"):
