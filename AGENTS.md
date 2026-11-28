@@ -191,6 +191,13 @@ Agreed in principle; each step still gets approved individually.
     0.69-0.79 cm / 7.8-9.1 deg. Open: the base still drifts ~0.22 m per 5 s on near targets (penalty too weak at
     low speed). ~5.8 GPU-hours for round 5 + Stage 2.
   - Commit hashes in BUILD_NOTES were updated after the coordinator's history rewrite (no Co-Authored-By lines).
+- 2026-11-28 (build agent, Stage 2 round 2; `docs/BUILD_NOTES.md` "Stage 2 round 2"):
+  - From O, 2500 it each: P L1 base-speed penalty, Q penalty on base motion while targets need no driving (flag to
+    the critic only), R = P + gamma 0.995. ~2.7 GPU-hours.
+  - Base path per near target: O 0.22 m -> P 0.13, Q 0.14, R 0.15 (goal <= 0.05: not met). Far targets: Q 0.63 cm /
+    6.4 deg, 75% reached (O 0.58 / 5.0, 83%); P and R degrade far targets (57%, 44% reached). Best: Q.
+  - Near drift = ~half while reaching (first 1 s), half slow drift while holding. Next: dead band on the base twist
+    action + Q's penalty, fine-tune from Q. Stage 2 not done.
 
 ## Build
 Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NOTES.md`.

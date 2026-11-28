@@ -1029,3 +1029,56 @@ iteration. Warm start: O's `model_4999.pt` (optimizer state included); Q from th
 | P | s2P_l1_basepen_from_O_2500 | R1Pro-HandPose-MobileBase-L1 | 0 |
 | Q | s2Q_nearpen_criticflag_from_O_2500 | R1Pro-HandPose-MobileBase-NearPenalty | 1 |
 | R | s2R_l1_gamma995_from_O_2500 | R1Pro-HandPose-MobileBase-L1-Gamma995 | 2 |
+
+Actual: 0.79–0.82 h each with three runs at once; ~2.4 GPU-hours of training plus ~0.3 for dry runs, evaluations
+and videos.
+
+## Results (Stage 2 round 2)
+
+Same evaluation as Stage 2 (held-out targets, 5 s holds, near and far separately, `-Eval` tasks), O's final
+checkpoint for comparison:
+
+| checkpoint | targets | hold pos mean/med/p90 (cm) | hold ori mean/med/p90 (deg) | reached (3 cm & 10 deg) | time to reach mean/p90 (s) | base path per target mean/p90 (m) | move pos mean/p90 | move ori mean/p90 | contact steps hold/move | over-limit steps hold/move | joint speed holding |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| s2O_model_4999_far | 1995 | 0.58 / 0.51 / 1.01 | 5.0 / 2.8 / 10.2 | 83% | 1.30 / 1.73 | 0.652 / 0.890 | 0.79 / 1.39 | 9.1 / 16.4 | 4 / 6 per M | 3 / 0 | 0.012 |
+| s2O_model_4999_near | 1999 | 0.58 / 0.51 / 1.01 | 4.9 / 2.8 / 10.1 | 84% | 1.03 / 1.37 | 0.222 / 0.329 | 0.69 / 1.19 | 7.8 / 12.9 | 1 / 1 per M | 9 / 0 | 0.007 |
+| s2P_model_7498_far | 1993 | 0.94 / 0.79 / 1.63 | 9.3 / 5.0 / 21.1 | 57% | 1.93 / 3.29 | 0.448 / 0.667 | 1.86 / 3.85 | 16.3 / 34.5 | 6 / 16 per M | 0 / 0 | 0.039 |
+| s2P_model_7498_near | 1997 | 0.72 / 0.64 / 1.23 | 6.0 / 3.6 / 12.5 | 78% | 1.05 / 1.37 | 0.132 / 0.200 | 0.81 / 1.36 | 9.2 / 16.0 | 2 / 3 per M | 0 / 0 | 0.043 |
+| s2Q_model_7498_far | 1997 | 0.63 / 0.55 / 1.10 | 6.4 / 3.6 / 13.9 | 75% | 1.56 / 2.60 | 0.492 / 0.714 | 1.06 / 2.03 | 12.4 / 24.9 | 3 / 6 per M | 2 / 0 | 0.018 |
+| s2Q_model_7498_near | 1997 | 0.57 / 0.50 / 0.98 | 5.3 / 3.2 / 10.7 | 82% | 1.02 / 1.34 | 0.136 / 0.211 | 0.68 / 1.17 | 8.1 / 13.3 | 2 / 3 per M | 0 / 0 | 0.015 |
+| s2R_model_7498_far | 1996 | 1.24 / 1.03 / 2.14 | 11.1 / 7.1 / 23.6 | 44% | 1.96 / 3.39 | 0.477 / 0.701 | 2.18 / 4.28 | 17.5 / 35.5 | 3 / 6 per M | 3 / 0 | 0.083 |
+| s2R_model_7498_near | 1999 | 0.97 / 0.85 / 1.64 | 8.4 / 5.4 / 17.4 | 64% | 1.09 / 1.48 | 0.154 / 0.229 | 1.02 / 1.71 | 11.4 / 20.9 | 1 / 1 per M | 0 / 0 | 0.095 |
+
+Training (last 100 iterations): P reward 55.2, action noise 0.197; Q 63.7, 0.166; R 46.3, 0.263 (O: 69.3, 0.164).
+
+**Findings.**
+- **No run meets the goal.** Base path per near target fell from 0.22 m (O) to 0.13 m (P), 0.14 m (Q) and 0.15 m
+  (R), against the goal of ≲ 0.05 m.
+- **Where the remaining near-target motion happens** (run Q, 6 near targets in `stage2_s2Q_near_hold.npz`): about
+  half in the first second after the target appears (0.03–0.08 m, peak 0.10–0.14 m/s), the rest as a slow drift over
+  the next 4 s (0.02–0.09 m). So the policy both shifts the base to reach and keeps commanding small nonzero twists
+  while holding.
+- **Q keeps far-target performance best:** far 0.63 cm / 6.4°, 75% reached (O: 0.58 / 5.0°, 83%), slower (1.56 s
+  vs 1.30 s); near 0.57 cm / 5.3°, 82% reached (unchanged); moving 0.68 / 8.1° (near), 1.06 / 12.4° (far).
+- **P (L1 everywhere) hurts driving:** far 0.94 cm / 9.3°, 57% reached, 1.93 s. Charging every bit of base motion
+  makes the policy reluctant to drive even when it must, and its action noise grew (0.16 → 0.20).
+- **R (P + γ = 0.995) is worse than P:** far 44% reached, near 0.97 cm / 8.4°. Changing γ in mid-training changes
+  every value target; 2500 iterations are not enough to re-fit the critic, and the action noise grew to 0.26.
+- Self-contacts (1–16 per million steps) and speed-limit steps (0–3 per hold test) stay at Stage 1 levels.
+
+**Best run of this round: Q** (near-target penalty, flag to the critic only): the near-target drift falls by ~40% while
+far-target tracking stays close to O. Videos: `outputs/r1pro_wbc/videos/stage2_s2Q_near_hold.mp4` and
+`stage2_s2Q_far_hold.mp4`.
+
+**Is Stage 2 done?** No. Far-target driving works (O and Q), but the base still moves ~0.13 m per near target, and
+Q's far performance is slightly below the target (75% reached vs ≥ 80%).
+
+## What to change next
+
+1. **Dead band on the twist action** (in `BaseTwistAction`): commanded speeds below ~0.05 m/s and ~0.1 rad/s become
+   zero, as real base controllers do. This removes the slow holding drift directly; combine with Q's penalty and
+   fine-tune from Q.
+2. **Longer fine-tune of Q** (it was still improving on far targets), or a smaller near-penalty weight with the dead
+   band doing the holding.
+3. If a longer horizon is wanted, train with γ = 0.995 from the start of Stage 2 (warm start from I), not by switching
+   mid-run.
