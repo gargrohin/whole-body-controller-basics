@@ -276,3 +276,82 @@ end-effector points as red dots):
   in the heavy torso-into-base contacts). Not investigated; raising the limits costs speed.
 - **Metrics.** The logged errors average over the whole episode, including the transit after each jump; an error
   measured just before each resample would show steady-state tracking better.
+
+---
+
+# Round 2 (2026-11-28): UMI-style targets, longer runs
+
+Decisions from the main agent (delegated by the user): narrower targets in front of the robot, the same-arm collision
+gap closed, a held-out evaluation with a pass mark, and four 2–3 hour runs in parallel.
+
+## Changes
+
+**Target box** (`r1pro_wbc/targets.py`). Both hands must now lie in a box in the base frame: x 0.2 to 0.9 m (in
+front of the base origin), |y| ≤ 0.6 m, z 0.6 to 1.4 m (table to chest height), and each hand at most 0.15 m past
+the robot's center line (left hand y ≥ −0.15, right hand y ≤ 0.15). The old filters stay (no contacts, gravity
+torque ≤ 60% of each limit, chest tilt ≤ 60°). Uniform samples over the full joint ranges almost never put both
+hands in the box (0.1% of the round-1 bank did), so the sampled ranges are also narrowed, first where the round-1
+statistics showed it matters: torso joint 1 [−0.6, 1.0], joint 2 [−1.7, 1.0], joint 3 [−1.3, 1.2], torso yaw
+[−0.8, 0.8], shoulder pitch [−2.2, 0.6] (no arm-over-the-top poses), shoulder roll 0 to ±1.6 rad (outward). The
+other joints keep their full soft range. 0.18% of samples pass (54.7 M samples for 100k targets; 77 s on 32 CPU
+processes). Rejected: 54.2 M outside the box, 0.35 M gravity torque, 70k contact, 555 chest tilt.
+
+Resulting workspace (left hand; the right mirrors it): x 0.20 to 0.90, y −0.15 to 0.60, z 0.60 to 1.40 m; middle
+90%: x 0.22 to 0.71, y −0.01 to 0.58, z 0.72 to 1.37 m. Few targets reach x = 0.9 (arm's reach).
+
+**Held-out targets.** A second bank, `eval` (20k targets, seed 12345, same filters), is used only by
+`scripts/evaluate.py`. The two banks are independent random draws from continuous ranges, so no target repeats.
+
+**Action scales** (`r1pro_wbc/robot.py`). With Taku's scales (0.3 torso, 0.5 arms) the new targets needed
+|action| up to 5.7 (torso joint 2) and 4.2 (arm joints 3, 5). New rule: scale = (largest |q − q_default| over the
+bank) / 3, rounded up to 0.05, never below Taku's value. Every training target then needs |a| ≤ ~3, and 95% need
+≤ ~2.5:
+
+| joint | torso 1 | torso 2 | torso 3 | torso yaw | arm 1 | arm 2 | arm 3 | arm 4 | arm 5 | arm 6 | arm 7 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| scale (rad) | 0.35 | 0.6 | 0.45 | 0.3 | 0.65 | 0.5 | 0.7 | 0.5 | 0.7 | 0.5 | 0.5 |
+
+**Same-arm collisions** (`r1pro_wbc/mjcf.py`). Each arm is now two contact groups: upper arm (links 1–4) and lower
+arm (links 5–7, gripper, fingers, camera). The forearm and gripper can now hit their own upper arm and shoulder.
+Neighbors within a group still never touch, and link 4–link 5 (the elbow joint) is skipped by MuJoCo's parent rule.
+In practice the elbow bends at most 118°, so these contacts are rare: 0 in 3000 random configurations, 32 in 2000
+with both elbows fully bent.
+
+**Precise variant** (task `R1Pro-HandPose-FixedBase-Precise`, run D): two extra kernels on top of the four tracking
+terms, position σ = 0.03 m (weight 1.0) and orientation σ = 0.15 rad (weight 0.5) (`PRECISE_EXTRA_REWARDS` in
+`env_cfg.py`).
+
+**Held-out evaluation** (`scripts/evaluate.py`). 500 environments × 4 targets each = 2000 targets from the `eval`
+bank, in a fixed order, each held 3 s; errors are averaged over the last 1 s before each change, per hand. No
+observation noise, no reset noise, deterministic policy. Reports mean / median / 90th percentile of position (cm)
+and orientation (deg) error over the 4000 (target, hand) pairs, the share of control steps with a robot–robot
+contact above 10 N, the mean squared change of the raw action per step, and the mean absolute change of the joint
+targets per step. Stage 1 pass mark: mean < 3 cm, mean < 10°, no self-collisions (plus smooth motion in the
+video). Zero actions (the robot holding its default pose) score 32 cm / 90° (test on 200 targets).
+
+## CPU checks (round 2, `outputs/r1pro_wbc/test_model_cpu_round2.log`: all pass)
+
+- 0 contacts at q = 0, at the default pose, and in 1000 resets with ±0.1 rad noise.
+- Default pose held 5 s: largest error 19 mrad, peak torque 24%.
+- The 20 bank targets (of 3000) needing the most torso torque (60 N·m): all held, torso error ≤ 37 mrad, peak
+  torque ≤ 82%.
+- 500 re-checked bank targets match FK and pass every filter; 100% of hand targets in front of the base origin.
+- 67,900 CPU physics steps/s.
+
+## Runs (round 2)
+
+All from commit `e79dfac`, launched 2026-11-28 with `outputs/r1pro_wbc/logs/round2/runs.sh <run> <gpu> full`
+(local, git-ignored), which runs
+`devbox_gpu.sh run ... mjlab/.venv/bin/python scripts/train.py <task> --env.scene.num-envs N --agent.seed S
+--agent.max-iterations I --agent.run-name NAME` with `CUDA_DEVICE_ORDER=PCI_BUS_ID MUJOCO_GL=egl`. Each config was
+first dry-run for 5 iterations on its GPU (no errors; 0.57–0.64 s per iteration). Logs: wandb project `r1pro-wbc`,
+`logs/rsl_rl/r1pro_hand_pose_fixed_base/<date>_<name>/`, stdout in `outputs/r1pro_wbc/logs/round2/<name>.log`.
+
+| run | name | task | envs | iterations | seed | GPU | start (ET) | difference from A |
+|---|---|---|---|---|---|---|---|---|
+| A | r2A_base_4096env_15k_seed42 | R1Pro-HandPose-FixedBase | 4096 | 15,000 | 42 | 0 | 11-28 00:44 | — |
+| B | r2B_base_4096env_15k_seed1 | R1Pro-HandPose-FixedBase | 4096 | 15,000 | 1 | 1 | 11-28 00:43 | seed |
+| C | r2C_base_8192env_10k_seed42 | R1Pro-HandPose-FixedBase | 8192 | 10,000 | 42 | 2 | 11-28 00:43 | 2× envs, 2/3 iterations |
+| D | r2D_precise_4096env_15k_seed42 | R1Pro-HandPose-FixedBase-Precise | 4096 | 15,000 | 42 | 3 | 11-28 00:43 | + 0.03 m, 0.15 rad kernels |
+
+Expected: ~2.5 h for A, B, D (0.6 s per iteration) and ~1.8 h for C; ~9.3 GPU-hours in total.
