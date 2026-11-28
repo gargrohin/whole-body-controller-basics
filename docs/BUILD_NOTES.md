@@ -1,4 +1,51 @@
-# Build notes: Stage 1 (fixed base, torso + arms)
+# Build notes
+
+## Stage 1 result (fixed base, torso + arms) — done 2026-11-28
+
+**What it does.** Given target poses (position and orientation) for both grippers in the base frame, the
+policy drives the R1 Pro's 4 torso and 14 arm joints (joint position targets at 100 Hz) so that the grippers
+reach and hold the targets, or follow them when they move. The targets are UMI-style: both hands in front of the
+robot (x 0.2–0.9 m, |y| ≤ 0.6 m, z 0.6–1.4 m). Target jumps are smoothed by a reference filter (≤ 1 m/s,
+≤ 2.5 rad/s).
+
+**Policy:** run I of round 4, `logs/rsl_rl/r1pro_hand_pose_fixed_base/2026-11-28_11-21-53_r4I_penalty_ramp_2k_4k_8192env_8k/model_7999.pt`
+(trained from scratch, 8192 envs, 8000 iterations, 2.1 h on one H100, commit `91116cc`). It is deployed with a
+safety layer in the action (task `R1Pro-HandPose-FixedBase-R5-Eval`): a 1 s S-shaped blend from the reset pose and a
+rate limit of 0.9 × the URDF speed limit on every joint target.
+
+**Numbers** (`outputs/r1pro_wbc/eval/round5/r4I_in_R5Eval_long.json`; long evaluation on held-out targets:
+10,000 jump-and-hold targets (3 s each, error over the last 1 s) and 10,000 moving segments (min-jerk paths, peak
+≈ 0.5–0.6 m/s)):
+
+| | hold | moving |
+|---|---|---|
+| position error, mean / median / p90 | 0.59 / 0.52 / 0.99 cm | 0.61 / 0.54 / 1.05 cm |
+| orientation error, mean / median / p90 | 6.4 / 3.6 / 12.2° | 8.6 / 3.5 / 14.0° |
+| robot–robot contact steps | 2.7 per 100,000 (17 of 9961 targets, 4 while holding) | 1.9 per 100,000 |
+| steps with a joint over its URDF speed limit | 14 in 3,000,000 (torso joints 3–4, one arm joint 3) | 0 in 2,900,000 |
+| joint-target change per step; joint speed while holding | 2.85 mrad; 0.009 rad/s | 2.66 mrad |
+
+Time to reach a new target (both hands within 3 cm and 10°): 0.99 s mean, 1.27 s p90, for the 77% of targets
+where both hands get within 10°; the rest settle with one hand at 10–15°.
+The strict pass mark (zero contacts, zero over-limit steps) is not met; following the main agent's decision, a few
+events per million steps are accepted and Stage 1 is closed. Videos: `outputs/r1pro_wbc/videos/stage1_hold.mp4`,
+`stage1_move.mp4`.
+
+**Reproduce:**
+```bash
+# train (from r1pro-wbc/, one GPU)
+CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=egl mjlab/.venv/bin/python scripts/train.py \
+  R1Pro-HandPose-FixedBase-R4-Curriculum --env.scene.num-envs 8192 --agent.seed 42 \
+  --agent.max-iterations 8000 --agent.run-name r4I_penalty_ramp_2k_4k_8192env_8k
+# evaluate with the deployment safety layer (add --num-envs 2500 for the long evaluation)
+CUDA_VISIBLE_DEVICES=0 mjlab/.venv/bin/python scripts/evaluate.py --task R1Pro-HandPose-FixedBase-R5-Eval \
+  --checkpoint <run dir>/model_7999.pt --out outputs/r1pro_wbc/eval/stage1.json
+```
+How it got here: rounds 1–5 below (Round 5 explains why the safety layer is applied at deployment, not in training).
+
+---
+
+# Round 1: Stage 1 build (fixed base, torso + arms)
 
 What was built for the first, barebones R1 Pro whole-body controller, and why. One short paragraph per decision,
 with a pointer to the `docs/THEORY.md` section that explains the idea. Paths are relative to `r1pro-wbc/`.
@@ -760,3 +807,53 @@ I'd close it with the short fine-tune above, or accept run I if a few events per
   filter (with Taku's footprint filter: τ 0.4 s, 0.5 m/s, 2.5 rad/s), the speed terms, self-collision; add a small
   base-velocity penalty and a base-acceleration penalty. 8192 envs, ~5k iterations, the same hold and moving
   evaluations with targets that require driving.
+
+---
+
+# Round 5 (2026-11-28): closing Stage 1
+
+Decision from the main agent: fine-tune run I with the three fixes proposed in round 4, evaluate, and close Stage
+1 either way.
+
+## Changes
+
+- **Joint-target rate limit** (`actions.py`, `rate_limit_fraction=0.9`): each control step, each joint target may
+  move at most 0.9 × its URDF speed limit × 10 ms.
+- **S-shaped 1 s start ramp** (`ramp_shape="smooth"`): α = 3s² − 2s³ over 1 s instead of linear over 0.3 s.
+- **Clearance margin for self-collision.** First try: a 1.5 cm detection band (MuJoCo `margin` = `gap`, contacts
+  reported but without force) feeding a proximity penalty. Dropped: MuJoCo Warp refuses a margin with its
+  multi-point box contacts (MULTICCD and NATIVECCD had to be switched off), and the contact sensor's distances did
+  not separate near-misses from real contacts (it also listed box pairs 5 cm apart). Used instead: every robot
+  collision shape grown by 1.5 cm in training only (`collision_inflate`), so contacts, the −50 penalty and the
+  episode end happen 1.5 cm before the real shapes would touch. The upper-arm–forearm pair (2–5 cm apart across the
+  elbow in every pose, never touching within the joint limits) is excluded. 9% of training targets put the elbow
+  within 1.5 cm of the chest; the policy has to reach them another way. Evaluation uses the real shapes (task
+  `R1Pro-HandPose-FixedBase-R5-Eval`).
+
+Run K: fine-tune I's final checkpoint (optimizer state and curriculum counter included) for 1500 iterations with
+these fixes; 8192 envs, task `R1Pro-HandPose-FixedBase-R5`, commit `14b4d5a`, GPU 0, 08:44 ET, ~0.45 GPU-hours
+(`outputs/r1pro_wbc/logs/round5/runs.sh`).
+
+## Results
+
+| policy (evaluation env) | hold pos / ori | moving pos / ori | contact steps hold / move | over-limit steps hold / move | joint-target change per step (mrad) | joint speed while holding (rad/s) |
+|---|---|---|---|---|---|---|
+| I final (round 4 env, for reference) | 0.58 / 6.2° | 0.61 / 8.6° | 1 / 2 | 208 / 124 | 2.9 | 0.005 |
+| K iteration 8750 (R5-Eval) | 0.83 / 6.7° | 0.86 / 8.3° | 1 / 1 | 0 / 0 | 42.3 | 0.339 |
+| K final, 9498 (R5-Eval) | 0.76 / 6.0° | 0.81 / 7.5° | 1 / 1 | 5 / 3 | 47.4 | 0.359 |
+| I final + deployment safety layer (R5-Eval) | 0.60 / 6.2° | 0.61 / 8.6° | 25 / 2 | 2 / 0 | 2.8 | 0.008 |
+
+- **K chatters.** The rate limit and the start ramp removed nearly all over-limit steps (5 / 3 in the final, 0 / 0
+  at iteration 8750) and contacts (1 / 1), but the policy learned to chatter against the limits: its joint targets
+  move 42–47 mrad per step (I: 2.9) and the joints vibrate at 0.34–0.36 rad/s while holding (I: 0.005). The action
+  noise rose from 0.12 to 0.23–0.32 during the fine-tune. Likely cause, not verified: the limit hides large raw
+  action changes from their effect, so jittery actions cost almost nothing (the action-rate penalty is small). K
+  fails the smoothness requirement and is not used.
+- **I with the safety layer at deployment** keeps I's smoothness (2.85 mrad per step, 0.008 rad/s while holding),
+  and the rate limit catches nearly all speed violations: 2 / 0 over-limit steps in the standard evaluation, 14 in 3
+  million (hold) and 0 (moving) in the long one (10,000 targets each; numbers in the Stage 1 summary at the top).
+  Contacts: 17 of 9961 targets saw one, 4 of them while holding.
+
+**Stage 1 is closed with I + the deployment safety layer** (summary at the top), at a few contact and over-limit
+events per million steps, as decided. For Stage 2 the rate limit stays a deployment-time layer (on in the
+evaluation tasks, off in training); the start ramp and the grown collision shapes are used in training.
