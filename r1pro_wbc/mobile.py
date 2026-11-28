@@ -45,6 +45,10 @@ BASE_JOINTS = ("base_x", "base_y", "base_yaw")
 # Placeholders (Taku's twist scale); the real R1 Pro limits are unknown.
 BASE_TWIST_LIMITS = (0.6, 0.6, 1.0)  # forward m/s, sideways m/s, yaw rad/s
 BASE_LAG_S = 0.2  # first-order lag from commanded to actual base velocity (s)
+# Dead band on the commanded twist (Stage 2 round 3): planar speed below the first value (m/s)
+# and turning rate below the second (rad/s) are set to zero, as real base controllers do.
+BASE_DEADBAND = (0.05, 0.1)  # run S
+BASE_DEADBAND_WIDE = (0.08, 0.15)  # run T
 # Velocity actuators that hold the base at the lagged velocity (the robot weighs ~90 kg).
 BASE_KV = (5000.0, 5000.0, 800.0)  # N*s/m, N*s/m, N*m*s/rad
 BASE_FORCE_LIMIT = (1500.0, 1500.0, 500.0)  # N, N, N*m
@@ -89,6 +93,12 @@ class BaseTwistAction(BaseAction):
   def process_actions(self, actions: torch.Tensor):
     self._raw_actions[:] = actions
     cmd = actions.clamp(-1.0, 1.0) * self._limits
+    v_band, w_band = self.cfg.deadband
+    if v_band > 0:
+      slow = cmd[:, :2].norm(dim=-1, keepdim=True) < v_band
+      cmd[:, :2] = torch.where(slow, torch.zeros_like(cmd[:, :2]), cmd[:, :2])
+    if w_band > 0:
+      cmd[:, 2] = torch.where(cmd[:, 2].abs() < w_band, torch.zeros_like(cmd[:, 2]), cmd[:, 2])
     self.twist += self._a * (cmd - self.twist)
     self._processed_actions = self.twist.clone()
 
@@ -108,6 +118,8 @@ class BaseTwistAction(BaseAction):
 class BaseTwistActionCfg(BaseActionCfg):
   actuator_names: tuple[str, ...] = BASE_JOINTS
   scale: float = 1.0
+  deadband: tuple[float, float] = (0.0, 0.0)
+  """Commanded planar speed (m/s) and turning rate (rad/s) below these become zero."""
 
   def build(self, env: ManagerBasedRlEnv) -> BaseTwistAction:
     return BaseTwistAction(self, env)

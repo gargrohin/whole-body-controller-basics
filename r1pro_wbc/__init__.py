@@ -112,3 +112,22 @@ for _task, (_kw, _gamma) in MOBILE_ROUND2_TASKS.items():
       play_env_cfg=r1pro_mobile_env_cfg(play=True, real_collision_shapes=_real, **_kw),
       rl_cfg=r1pro_hand_pose_ppo_cfg(gamma=_gamma),
     )
+
+# Stage 2 round 3: Q's setup plus a dead band on the base twist (part of the base model, so in
+# training and evaluation tasks). S: 0.05 m/s, 0.1 rad/s. T: 0.08 m/s, 0.15 rad/s.
+from r1pro_wbc import mobile as _mobile  # noqa: E402
+
+MOBILE_ROUND3_TASKS = {
+  "R1Pro-HandPose-MobileBase-NearPenalty-Deadband": _mobile.BASE_DEADBAND,
+  "R1Pro-HandPose-MobileBase-NearPenalty-WideDeadband": _mobile.BASE_DEADBAND_WIDE,
+}
+for _task, _band in MOBILE_ROUND3_TASKS.items():
+  for _suffix, _real in (("", False), ("-Eval", True)):
+    register_mjlab_task(
+      task_id=_task + _suffix,
+      env_cfg=r1pro_mobile_env_cfg(real_collision_shapes=_real, near_penalty=True,
+                                   base_deadband=_band),
+      play_env_cfg=r1pro_mobile_env_cfg(play=True, real_collision_shapes=_real,
+                                        near_penalty=True, base_deadband=_band),
+      rl_cfg=r1pro_hand_pose_ppo_cfg(),
+    )

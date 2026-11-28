@@ -334,6 +334,7 @@ def r1pro_mobile_env_cfg(
   real_collision_shapes: bool = False,
   base_l1: bool = False,
   near_penalty: bool = False,
+  base_deadband: tuple[float, float] = (0.0, 0.0),
 ) -> ManagerBasedRlEnvCfg:
   """Stage 2: the round-5 Stage 1 setup (filter, speed terms, self-collision penalty and
   termination, start ramp, rate limit, grown collision shapes) plus a planar base driven by a
@@ -352,7 +353,8 @@ def r1pro_mobile_env_cfg(
   cfg.scene.entities = {"robot": robot.get_r1pro_robot_cfg(
     collision_inflate=0.0 if real_collision_shapes else ROUND5["collision_inflate"],
     mobile_base=True)}
-  cfg.actions["base_twist"] = mobile.BaseTwistActionCfg(entity_name="robot")
+  cfg.actions["base_twist"] = mobile.BaseTwistActionCfg(entity_name="robot",
+                                                        deadband=base_deadband)
 
   old = cfg.commands[COMMAND]
   cfg.commands[COMMAND] = mobile.MobileHandPoseCommandCfg(
