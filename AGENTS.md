@@ -143,7 +143,7 @@ Agreed in principle; each step still gets approved individually.
     self-collisions). CPU checks all pass.
   - Runs A-D launched 00:43-00:44 ET on GPUs 0-3 from commit e79dfac (run cards in BUILD_NOTES); all finished
     03:30-03:51 ET, no crashes. ~11.5 GPU-hours in total (iterations 0.68-0.75 s with 4 runs at once).
-  - Held-out (2000 targets, settled): A 1.41 cm/5.3 deg, B 1.36/5.0, C 1.23/4.8, D 0.76/4.9 (p90 <= 2.1 cm,
+  - Held-out (2000 targets, settled): A 1.41 cm/5.3 deg, B 1.36/5.0, C 1.23/4.8, D 0.76/4.9 (p90 <= 2.2 cm,
     <= 9.2 deg). All meet the precision mark; none passes the strict "no self-collisions" (rare contacts while moving
     between targets, 0-2 of 2000 in the settle window). Best: D final; smooth alternative: C@6000.
   - Found: late-training torso sway in A/B/C (after ~7-10k iterations, torso oscillates ~0.5 rad at ~1 Hz while the

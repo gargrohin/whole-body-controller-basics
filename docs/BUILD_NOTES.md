@@ -411,7 +411,7 @@ Zero actions (default pose held, 200-target test): 32 cm / 90°.
 
 **Findings.**
 - **Precision.** Every checkpoint from iteration ~6000 on is inside the precision mark (< 3 cm, < 10°). The final
-  checkpoints: A 1.41 cm / 5.3°, B 1.36 / 5.0, C 1.23 / 4.8, D 0.76 / 4.9. The p90 is ≤ 2.1 cm and ≤ 9.2° for all
+  checkpoints: A 1.41 cm / 5.3°, B 1.36 / 5.0, C 1.23 / 4.8, D 0.76 / 4.9. The p90 is ≤ 2.2 cm and ≤ 9.2° for all
   of them (1.20 cm for D).
 - **Pass mark: no checkpoint passes,** only because of the strict "no self-collisions" rule. Self-contacts are rare
   (0.005–0.05% of steps; 3–12 of 2000 targets for the finals) and happen almost only while moving between targets:
@@ -419,7 +419,7 @@ Zero actions (default pose held, 200-target test): 32 cm / 90°.
   penalty, a termination on self-contact, or smoother target transitions (the reference filter).
 - **Seed variance (A vs B)** is small: 1.41 vs 1.36 cm, 5.3 vs 5.0° at the end.
 - **More envs (C)** reach a given accuracy in fewer iterations (C@6000 ≈ A@15000) and in about the same wall time
-  (8192 envs cost 0.75 s per iteration vs 0.68 s). C's final is the best of the three base runs.
+  (8192 envs took 0.69 s per iteration, the same as 4096: the step is not GPU-bound). C's final is the best of the three base runs.
 - **Precise kernels (D)** halve the position error (0.76 cm vs 1.2–1.4 cm) at the same orientation error, but the
   actions change twice as much per step (Δa² 0.19 vs 0.10) and orientation learned more slowly (18° at iteration
   5000, 50° train-time at 3000). D's policy settles in a crouched torso posture (torso joint 2 at 1.1–1.4 rad).
