@@ -993,3 +993,39 @@ to repeat M after the bug.
    and lag are placeholders).
 3. Longer horizons for far targets: γ = 0.99 at 100 Hz looks ~1 s ahead, while a far target takes ~1.3 s to reach.
 4. Then domain randomization and UMI-style trajectories that mix driving and manipulation.
+
+---
+
+# Stage 2 round 2 (2026-11-28): stop the base drifting on near targets
+
+Goal (main agent): base path ≲ 0.05 m per near target, keeping far-target performance (≥ ~80% reached, ~0.6 cm /
+~5° settled). Three runs, each continuing from run O's final checkpoint for 2500 iterations.
+
+## Changes (`MOBILE_ROUND2` in `env_cfg.py`, terms in `mobile.py`)
+
+- **P: L1 base-speed penalty**, added to the existing v² terms: −2.3 × |v| (m/s) and −1.0 × |ω| (rad/s). Why
+  2.3: with both hands 1 cm off target the fine position kernels lose ≈ 0.115 per step (σ = 0.03 m kernel:
+  1 − exp(−1/9) = 0.105; σ = 0.1 m kernel: 0.01), so a 0.05 m/s drift (2.3 × 0.05 = 0.115) costs about as much as
+  1 cm of hand error. The v² term alone charged only 0.0025 for that drift. A far target still pays for driving: at
+  0.5 m/s the L1 term costs 1.15 per step against up to ~6 of tracking reward.
+- **Q: penalty on base motion while the targets need no driving**: −5 × (|v| + 0.5 m × |ω|), only while the current
+  target is a near (Stage 1) target. Which targets need driving is known by construction. That flag is given to the
+  critic only (one extra critic input, appended with zero weights to O's checkpoint by `scripts/add_critic_input.py`;
+  normalizer mean 0.5, variance 0.25); the actor never sees it and has to infer from the target pose whether it is
+  within reach.
+- **R: P plus γ = 0.995** (horizon 1/(1 − γ) = 200 steps = 2 s at 100 Hz; a far target takes ~1.3 s to reach). λ
+  stays 0.95: the GAE horizon is set mostly by λ·γ = 0.945 vs 0.941 before, so advantages stay as noisy as before
+  while the value function looks further ahead.
+
+## Runs (Stage 2 round 2)
+
+From commit `bf280b3`, 8192 envs, seed 42, 2500 iterations (O's iterations 5000–7499), launched 2026-11-28 12:30 ET with
+`outputs/r1pro_wbc/logs/stage2/runs_r2.sh <run> <gpu> full`. Dry runs (5 iterations): no errors, 0.85–0.89 s per
+iteration. Warm start: O's `model_4999.pt` (optimizer state included); Q from the converted copy in
+`warmstart_s2O_nearflag/`.
+
+| run | name | task | GPU |
+|---|---|---|---|
+| P | s2P_l1_basepen_from_O_2500 | R1Pro-HandPose-MobileBase-L1 | 0 |
+| Q | s2Q_nearpen_criticflag_from_O_2500 | R1Pro-HandPose-MobileBase-NearPenalty | 1 |
+| R | s2R_l1_gamma995_from_O_2500 | R1Pro-HandPose-MobileBase-L1-Gamma995 | 2 |
