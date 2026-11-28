@@ -95,6 +95,31 @@ config, MDP terms), registered as a task with mjlab.
 - Loading needs the `package://` paths rewritten plus an injected `<compiler meshdir=...
   balanceinertia="true"/>` (see `setup/load_r1pro_urdf.py`).
 
+## Real robot: what the public docs say (checked 2026-11-28)
+Galaxea's user guide (userguide-galaxea.github.io/Product_User_Guide/) has pages for the **R1**, not the R1 Pro.
+The R1 Pro pages return 404. Everything below is from the R1 pages and may differ on the R1 Pro (7-DoF arms instead
+of the R1's 6, different arm model). Third-party spec sites (humanoid.guide, aiwiki.ai) list the R1 Pro at 26 DoF
+(6 chassis, 4 torso, 2×7 arm), 1.5 m/s chassis speed, 3.5 kg rated / 5 kg max per arm, 96 kg.
+- **Arms, low level:** `/motion_control/control_arm_left|right`, message `hdas_msg::motor_control` with per-joint
+  `p_des`, `v_des`, `kp`, `kd`, `t_ff` (feedforward torque) and `mode`. So the robot accepts joint position targets
+  with our own stiffness/damping gains, which matches our action design (joint targets + PD). Not documented: the
+  control rate, kp/kd units or ranges, what `mode` does, arm joint ranges and torque limits (the URDF has them).
+  Higher-level paths: `/motion_target/target_joint_state_arm_*` (JointState, through a joint-tracker node) and an
+  end-effector pose topic marked "coming soon".
+- **Torso:** `/motion_control/control_torso`, same message type (4 joints); also a JointState target topic with
+  speed limit 1.5 per joint (units not stated). Motor torque rated 108 N·m, max 304 N·m.
+- **Chassis:** velocity commands `/motion_target/target_speed_chassis` (Twist: vx, vy, wz), limits ±1.5 m/s (x, y),
+  ±3 rad/s; acceleration limits settable via `/motion_target/chassis_acc_limit`, max 2.5 m/s² (x), 1.0 m/s² (y),
+  3 rad/s². Our Stage 2 placeholders (0.6 m/s, 1 rad/s, 0.2 s lag, no acceleration limit) are more conservative;
+  Stage 3 should add acceleration limits.
+- **Gripper (R1's G1):** stroke 0–100 mm, 100 N; `/motion_control/position_control_gripper_*` (Float32, mm).
+- **Feedback:** `/hdas/feedback_arm_*` (position, velocity, effort), `/hdas/feedback_torso`, `/hdas/feedback_chassis`
+  (wheel angles and speeds), IMUs on chassis and torso; no odometry topic documented; rates not documented.
+- **Software:** Ubuntu 20.04, ROS Noetic, SDK at github.com/userguide-galaxea/R1_SDK; the R1 docs also have an Isaac
+  Lab simulation tutorial (not read).
+- **Still unknown, needed for Stage 3:** whether the user's team has an R1 Pro; R1 Pro-specific docs/SDK; control
+  rate; motor armature; R1 Pro gripper travel.
+
 ## Plan
 Agreed in principle; each step still gets approved individually.
 1. A training MJCF: simplified collision geoms, position actuators, fixed gripper limits,
