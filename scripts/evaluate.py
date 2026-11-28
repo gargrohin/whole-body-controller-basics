@@ -22,8 +22,8 @@ action smoothness (mean squared change of the raw action per step, mean absolute
 joint targets per step); in the hold test, the mean joint speed (all joints and torso only)
 during the settle windows, where the body should be still.
 
-Stage 1 pass mark: hold-test mean error to the target < 3 cm and < 10 deg, no self-collisions
-and no steps above the URDF speed limits in either test (plus smooth motion in the video).
+Stage 1 pass mark (round 4): in both tests, mean error to the target < 3 cm and < 10 deg, no
+self-collisions and no steps above the URDF speed limits (plus smooth motion in the video).
 
 usage (from r1pro-wbc/, on a claimed GPU):
   CUDA_VISIBLE_DEVICES=3 mjlab/.venv/bin/python scripts/evaluate.py --task <task> \
@@ -214,15 +214,16 @@ def main():
   for test in args.tests.split(","):
     res[test] = run_test(args, test)
     print(test, json.dumps(res[test], indent=2), flush=True)
-  if "hold" in res:
-    h = res["hold"]
-    res["passes_stage1"] = bool(
-      h["pos_cm_to_target"]["mean"] < PASS_POS_CM
-      and h["ori_deg_to_target"]["mean"] < PASS_ORI_DEG
-      and all(res[t]["self_collision_step_fraction"] == 0.0 for t in ("hold", "move") if t in res)
-      and all(res[t]["steps_over_urdf_velocity_limit"] == 0.0 for t in ("hold", "move")
-              if t in res)
-    )
+  # Pass mark: in every test run, mean error to the target < 3 cm and < 10 deg, no self-collision
+  # steps, no steps above the URDF speed limits.
+  tests = [t for t in ("hold", "move") if t in res]
+  res["passes_stage1"] = bool(tests) and all(
+    res[t]["pos_cm_to_target"]["mean"] < PASS_POS_CM
+    and res[t]["ori_deg_to_target"]["mean"] < PASS_ORI_DEG
+    and res[t]["self_collision_step_fraction"] == 0.0
+    and res[t]["steps_over_urdf_velocity_limit"] == 0.0
+    for t in tests
+  )
   Path(args.out).parent.mkdir(parents=True, exist_ok=True)
   Path(args.out).write_text(json.dumps(res, indent=2))
   print("passes_stage1:", res.get("passes_stage1"), flush=True)
