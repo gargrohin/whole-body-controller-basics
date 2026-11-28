@@ -857,3 +857,73 @@ these fixes; 8192 envs, task `R1Pro-HandPose-FixedBase-R5`, commit `14b4d5a`, GP
 **Stage 1 is closed with I + the deployment safety layer** (summary at the top), at a few contact and over-limit
 events per million steps, as decided. For Stage 2 the rate limit stays a deployment-time layer (on in the
 evaluation tasks, off in training); the start ramp and the grown collision shapes are used in training.
+
+---
+
+# Stage 2 (2026-11-28): moving base, hand targets only
+
+Decision from the main agent: follow the round-4 proposal with one change. The controller gets hand targets only,
+no footprint or base-pose command, because a UMI policy supplies hand poses only (arXiv 2609.18930 uses a single
+end-effector command with no base command). The policy decides when to drive; penalties on base velocity and
+acceleration make it drive only when the arms can't reach.
+
+## Model and task (`r1pro_wbc/mobile.py`, `r1pro_mobile_env_cfg` in `env_cfg.py`)
+
+**Base.** Three joints on base_link: slide x, slide y (world axes), then yaw, driven by MuJoCo velocity actuators
+(kv 5000 N·s/m, 5000, 800 N·m·s/rad; force limits 1500 N, 1500 N, 500 N·m). The policy outputs 3 more numbers, a
+twist in the base frame: (forward, sideways, yaw rate) = clip(a, −1, 1) × (0.6 m/s, 0.6 m/s, 1.0 rad/s). A
+first-order lag with time constant 0.2 s turns it into the velocity the base is driven at; no wheel dynamics. **The
+real R1 Pro's base limits and response are unknown:** `BASE_TWIST_LIMITS` and `BASE_LAG_S` are placeholders (Taku's
+twist scale, THEORY.md 5.5).
+
+**Targets.** Stored in the world, filtered in the world (same reference filter), observed in the base frame.
+Half of them are Stage 1 targets (relative to the current base pose, no driving needed). The other half are "far":
+a bank pose placed relative to a virtual base pose that is 0.3–0.8 m away from the current one, in a direction
+within ±60° of straight ahead, and turned by up to ±60°. Hands then land up to ~1.6 m in front, within about ±60°
+of straight ahead. Reachable by construction: drive to the virtual pose, then take the bank configuration. New
+target every 4–6 s, episodes 20 s.
+
+**Observations:** as Stage 1 (joint terms restricted to the 18 torso and arm joints) plus the base velocity in the
+base frame (3). Actions: 21 (18 joint targets + 3 twist).
+
+**Rewards:** Stage 1 round-5 recipe plus base speed −1.0 × (vx² + vy²), turning −0.5 × ω², base acceleration
+−0.01 × Σ(joint acceleration)². Run N uses −0.25 for the base speed term. The tracking terms earn up to ~6 per step,
+so driving at 0.5 m/s costs 0.25 (M) or 0.06 (N) per step.
+
+**Training-time features kept from round 5:** the 1 s S-shaped start ramp and the 1.5 cm grown collision shapes.
+The joint-target rate limit is applied only in the evaluation tasks (`-Eval`), as a deployment layer, because
+training with it made the policy chatter (Round 5).
+
+**Warm start** from the Stage 1 policy (run I) with `scripts/warm_start_mobile.py`:
+- 3 new input columns inside the last-action block and 3 after the reference velocity, all with zero weights;
+- 3 new outputs with zero weights and bias, so the network starts as the Stage 1 policy with the base standing
+  still; their action noise starts at 0.5;
+- normalizer for the new inputs: mean 0, variance 0.25 (actions) and 0.09 / 0.09 / 0.25 (base velocity);
+- Adam moments padded with zeros.
+
+## CPU checks (`tests/test_mobile_cpu.py`, log `outputs/r1pro_wbc/logs/round5/test_mobile_cpu.log`: all pass)
+
+- 21 joints and 21 actuators; 0 contacts at q = 0 and at the default pose.
+- Base follows the twist: after 2 s of full command (1, 0.5, −1), commanded (0.600, 0.300, −1.000), measured
+  (0.592, 0.314, −1.002) m/s, m/s, rad/s; tracking error ≤ 0.033 throughout; stops (|v| < 1e−4); arms hold their
+  pose while driving (largest joint error 0.028 rad).
+- Far targets reachable: with the base at the virtual pose and the arms at the bank configuration, the hands are at
+  the target to 1.2e−7 m (200 samples).
+
+## Runs (Stage 2)
+
+From commit `18614dc` (code; videos commit later), 8192 envs, 5000 iterations, seed 42, warm start
+`logs/rsl_rl/r1pro_hand_pose_fixed_base/warmstart_mobile_from_r4I/model_0.pt`, launched 2026-11-28 ~09:15 ET with
+`outputs/r1pro_wbc/logs/stage2/runs.sh <run> <gpu> full`. Dry runs (5 iterations): no errors, 0.87–0.89 s per
+iteration.
+
+| run | name | task | base speed weight | GPU |
+|---|---|---|---|---|
+| M | s2M_mobile_warm_r4I_basepen1_8192env_5k | R1Pro-HandPose-MobileBase | −1.0 | 0 |
+| N | s2N_mobile_warm_r4I_basepen0p25_8192env_5k | R1Pro-HandPose-MobileBase-LowBasePenalty | −0.25 | 1 |
+
+A first launch of M warm-started from K was stopped after ~2 minutes when K's chatter was found.
+
+Evaluation (`outputs/r1pro_wbc/logs/stage2/eval_run.sh`): hold test with 5 s per target and moving test, separately
+for near targets (`--far near`) and far targets (`--far far`); base path length per target (should be ~0 for near
+targets) and time to reach (both hands within 3 cm and 10° of the raw target).
