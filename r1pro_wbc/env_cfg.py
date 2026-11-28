@@ -95,6 +95,7 @@ def r1pro_hand_pose_env_cfg(
   penalty_curriculum: bool = False,
   round5: bool = False,
   real_collision_shapes: bool = False,
+  rate_limit: bool = True,
 ) -> ManagerBasedRlEnvCfg:
   """precise: the extra fine kernels (round 2, run D). round3: joint-speed and torso
   regularizers, stronger self-collision penalty, and the reference velocity observation.
@@ -103,7 +104,9 @@ def r1pro_hand_pose_env_cfg(
   the reset pose over this time (round 4). penalty_curriculum: the round-3 speed and velocity
   penalties start at 0 and ramp in (PENALTY_RAMP_ITERATIONS, round 4). round5: S-shaped 1 s
   start ramp, joint-target rate limit, and collision shapes grown by 1.5 cm (ROUND5).
-  real_collision_shapes: round 5 without the grown shapes (for evaluation)."""
+  real_collision_shapes: round 5 without the grown shapes (for evaluation). rate_limit: with
+  round5, whether the joint-target rate limit is on (Stage 2 trains without it and applies it
+  only at evaluation/deployment, see BUILD_NOTES Round 5)."""
   cmd = {"command_name": COMMAND}
 
   actor_terms = {
@@ -139,7 +142,7 @@ def r1pro_hand_pose_env_cfg(
     actions = {
       "joint_pos": RampedJointPositionActionCfg(
         **action_kw, ramp_s=ROUND5["ramp_s"], ramp_shape="smooth",
-        rate_limit_fraction=ROUND5["rate_limit_fraction"],
+        rate_limit_fraction=ROUND5["rate_limit_fraction"] if rate_limit else None,
       )
     }
   elif start_ramp_s > 0:
@@ -329,6 +332,9 @@ def r1pro_mobile_env_cfg(
   cfg = r1pro_hand_pose_env_cfg(
     play=play, precise=True, round3=True, ref_filter=True, collision_termination=True,
     round5=True, real_collision_shapes=real_collision_shapes,
+    # The rate limit is a deployment safety layer here, not part of training (round 5:
+    # training with it made the policy chatter against the limits).
+    rate_limit=real_collision_shapes,
   )
   cfg.scene.entities = {"robot": robot.get_r1pro_robot_cfg(
     collision_inflate=0.0 if real_collision_shapes else ROUND5["collision_inflate"],
