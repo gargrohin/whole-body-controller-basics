@@ -599,3 +599,61 @@ turned away from the target axes. In the hold video a self-contact at 9.5 s rese
 **Is Stage 1 done?** Not yet. Each part of the pass mark has been met by some run (D: precision; F: smoothness,
 speed limits within 0.07%, nearly no self-contact), but no single policy meets all of them. One more short round
 (warm start from D with F's settings, ~2–3 GPU-hours) should close it.
+
+---
+
+# Round 4 (2026-11-28): fixing the exploration collapse
+
+Decision from the main agent (delegated by the user): keep run F's settings (reference filter, speed and torso terms,
+−50 self-collision penalty plus episode end on contact), add a gentle start after reset, and try three ways to keep
+the policy exploring long enough to learn orientation.
+
+## Changes
+
+**Gentle start after reset** (`r1pro_wbc/actions.py`). For the first 0.3 s of an episode the joint targets are
+blended from the joint angles at reset to the policy's targets: q* = q_reset + α·(q*_policy − q_reset), α rising
+linearly from 1/30 to 1 over 30 control steps. In round 3 the first policy step after a reset could ask for a large
+jump, and the torso then moved at up to 4.7 rad/s (limit 2.5) for ~0.1 s.
+
+**Run H: warm start from round-2 D** (`scripts/warm_start.py`). D's final checkpoint already orients the hands to
+4.9°. The round-4 network has 12 more inputs (the reference velocity), placed right after the last action (actor
+columns 90–101; in the critic, before the 18 torque fractions). The script:
+- inserts 12 zero columns into the first layer of actor and critic, so the network initially computes exactly
+  what D computed;
+- sets the observation normalizer's mean and variance for the new inputs from a measurement in the round-4
+  environment (1024 envs, 12 s, zero actions; linear reference velocity variance ~0.03 (m/s)², angular ~0.3–0.7
+  (rad/s)²). The normalizer keeps D's sample count (billions), so its statistics hardly move during fine-tuning:
+  the old inputs keep D's scaling and the new ones start with a measured one, instead of the default 0 / 1;
+- pads the Adam moments of those first layers with zeros and keeps the rest of D's optimizer state (including the
+  adapted learning rate); resets the iteration counter.
+Training resumes from this file (`--agent.resume True --agent.load-run warmstart_from_r2D`). The action noise
+starts at D's final value, 0.24. In the dry run the warm-started policy tracked at 7–8° from the first iterations.
+
+**Run I: penalties ramped in** (`penalty_curriculum`, mjlab's curriculum manager). The speed-over-limit, joint
+velocity and torso velocity penalties have weight 0 until iteration 2000, then grow linearly to their full weight at
+iteration 4000 (steps of 100 iterations). The policy first learns to track with the same freedom D had, then learns
+to slow down. The self-collision penalty and termination are on from the start.
+
+**Run J: action-noise floor** (`std_range=(0.2, ∞)` on the actor's Gaussian). The noise can't drop below 0.2 for the
+whole run. Why a floor and not a larger entropy coefficient: the diagnosis was the noise itself collapsing to
+0.10–0.14, and a floor states the fix directly. 0.2 is about where D's noise stayed (0.19–0.24) while it learned
+orientation. An entropy bonus only pushes against the collapse with a strength that has to be tuned against the
+penalties. The floor applies to training only; the deployed policy uses the mean action.
+
+Action noise (`Policy/mean_std`, also printed per iteration) is on wandb for every run.
+
+## Runs (round 4)
+
+All from commit `91116cc`, 8192 envs, seed 42, launched 2026-11-28 06:21 ET with
+`outputs/r1pro_wbc/logs/round4/runs.sh <run> <gpu> full`
+(`devbox_gpu.sh run ... scripts/train.py <task> --env.scene.num-envs 8192 --agent.seed 42 --agent.max-iterations N
+--agent.logger wandb --agent.run-name <name> [resume flags]`). Each was dry-run for 5 iterations first (no errors;
+0.75–0.78 s per iteration).
+
+| run | name | task | iterations | start | GPU |
+|---|---|---|---|---|---|
+| H | r4H_warmstart_r2D_F_settings_8192env_3k | R1Pro-HandPose-FixedBase-R4 (+ resume from `warmstart_from_r2D/model_0.pt`) | 3000 | D's weights | 0 |
+| I | r4I_penalty_ramp_2k_4k_8192env_8k | R1Pro-HandPose-FixedBase-R4-Curriculum | 8000 | scratch | 1 |
+| J | r4J_std_floor_0p2_8192env_8k | R1Pro-HandPose-FixedBase-R4-StdFloor | 8000 | scratch | 2 |
+
+Expected: H ~1 h, I and J ~2 h each (~0.9 s per iteration with three runs at once): ~5 GPU-hours plus evaluations.
