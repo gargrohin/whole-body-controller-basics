@@ -61,8 +61,16 @@ config, MDP terms), registered as a task with mjlab.
 - It's marked "INTERNAL USE ONLY (Dyna-derived model and data)": use it as a design reference
   only. Downloaded copies stay in `scratch/` and are never committed; don't reuse its
   assets or data.
-- `docs/THEORY.md` Lesson 5 and `docs/lessons/lesson5_taku.py` quote numbers from these files (gains, layout).
-  This repo has no remote; if it is ever pushed anywhere, remove or rewrite Lesson 5 first.
+- `docs/THEORY.md` Lesson 5, `docs/lessons/lesson5_taku.py` and the build code quote numbers from these files
+  (gains, layout, filter values). The user decided on 2026-11-28 that this stays public: the Taku material comes from
+  a public HF Space, so quoting it in this public repo is fine. Don't scrub it.
+- The downloaded files themselves (`scratch/taku_ref/`) stay uncommitted.
+
+## Remote
+- GitHub: `gargrohin/whole-body-controller-basics` (**public**), remote `origin` =
+  `git@github-personal:gargrohin/whole-body-controller-basics.git`. First push 2026-11-28 (main + tag `stage1-done`).
+- Commits use the gargrohin noreply identity (set in this repo's git config). Never commit secrets, tokens, S3
+  paths or company-internal names; checkpoints, videos and logs stay git-ignored.
 - Policy: MLP 172 → 512 → 256 → 128 → 21 with ELU, an observation normalizer, 100 Hz
   control, about 12.5k iterations.
 - Observations: references, reference velocities, the robot's matching body poses, joint
