@@ -86,7 +86,7 @@ above, then Lessons 4 and 5.
 | 4 | Whole-body control as an RL problem: what the network sees, what it outputs, what it is rewarded for, when an episode ends | (mjlab code) |
 | 5 | The Taku controller from the X post, piece by piece | `lesson5_taku.py` |
 | 6 | Moving from simulator to the real robot | (mjlab code) |
-| 7 | How the 7 papers fit together; then the startup's topics (locomotion, deformable objects, in-context learning, pre- and post-training robot models) | |
+| 7 | How the 7 papers fit together; the startup's topics (locomotion, deformable objects, in-context learning, pre- and post-training robot models); the basics of deformable objects (7.4) | |
 
 Code paths: our lesson scripts are in `docs/lessons/`; mjlab's code is under `mjlab/src/mjlab/`; the Taku reference
 code is `scratch/taku_ref/wbc.js` (downloaded from the HF Space, local only).
@@ -106,6 +106,11 @@ checked against arXiv on 2026-11-25.
 | After Lesson 6 | A. Kumar et al., "RMA: Rapid Motor Adaptation for Legged Robots", arXiv 2107.04034 (2021) | The clearest example of a controller that adapts from its recent history |
 | After Lesson 7 | C. Chi et al., "Universal Manipulation Interface", arXiv 2402.10329 (2024); C. Chi et al., "Diffusion Policy", arXiv 2303.04137 (2023); K. Black et al., "π0", arXiv 2410.24164 (2024) | Where the gripper-pose commands come from, and what a pre-trained robot model looks like |
 | After Lesson 7 | The rest of your 7, in the order of `docs/papers.md` | |
+| Deformables, 1 | J. Zhu et al., "Challenges and Outlook in Robotic Manipulation of Deformable Objects", arXiv 2105.01767 (2021) | A survey: why deformables are hard and the main approaches. Read first |
+| Deformables, 2 | T. Zhao et al., "Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware" (ALOHA), arXiv 2304.13705 (2023); "ALOHA Unleashed", arXiv 2410.13126 (2024) | Two-arm robots trained from real demos; the second scales this up to harder tasks |
+| Deformables, 3 | Z. Fu et al., "Mobile ALOHA", arXiv 2401.02117 (2024) | The same on a mobile robot with whole-body teleoperation: close to our R1 Pro setting |
+| Deformables, 4 | H. Ha and S. Song, "FlingBot", arXiv 2105.03655 (2021); A. Canberk et al., "Cloth Funnels", arXiv 2210.09347 (2022) | Cloth-specific: flinging to unfold, and bringing a garment into a standard pose before folding |
+| Deformables, 5 | X. Lin et al., "SoftGym", arXiv 2011.07215 (2020); H. Lu et al., "GarmentLab", arXiv 2411.01200 (2024) | Simulators and benchmarks for deformables: what simulating them takes |
 
 ---
 
@@ -1003,6 +1008,34 @@ Two forms are relevant:
   (Diffusion Policy, arXiv 2303.04137).
 - When such a model outputs gripper poses (as UMI-trained policies do, arXiv 2402.10329), a whole-body controller is
   what lets the same pre-trained model run on a new body. That makes our project the lowest layer of the same stack.
+
+## 7.4 Deformable objects: the basic ideas
+
+A rigid object, like a cup, is fully described by its pose: 6 numbers. A deformable object, like a shirt, a cable or
+dough, changes shape, so describing it takes the position of every point on it: thousands of numbers. Much of it is
+also hidden (folds, the side facing away from the camera). That one fact causes most of the difficulty:
+
+- **Seeing it.** You can't measure the full state, so the robot works from camera images or point clouds and has to
+  guess the rest.
+- **Simulating it.** A simulator has to track all those points and how they bend, stretch and touch themselves.
+  Common methods model the object as particles connected by springs, or as small pieces of material. This is far
+  slower and less accurate than rigid-body simulation, and the gap to reality is larger, so the "train in simulation
+  with PPO" recipe from Lessons 3–6 works much less well than for a robot's own body.
+- **Planning for it.** What happens after a pull depends on the whole shape, not a few numbers.
+
+What people do about it, roughly three approaches:
+
+1. **Learn from real demonstrations.** Collect many human demos on real hardware (teleoperation, or a UMI-style
+   gripper) and train a policy to imitate them. This is how most recent cloth-folding results were made, and it is
+   where pre-trained robot models come in (7.3).
+2. **Simulate anyway,** with a dedicated soft-body simulator, accepting the gap, often for perception or for
+   pre-training rather than the final policy.
+3. **Use simpler actions that are robust to the details,** such as flinging a cloth to spread it flat before
+   folding, so that the exact shape matters less.
+
+**Where the whole-body controller fits.** Cloth and other deformables usually need two hands working far apart,
+reaching across a table, bending down to a basket, and moving smoothly so the object isn't jerked. The policy decides
+where the hands should go; the whole-body controller makes the body get them there.
 
 ---
 
