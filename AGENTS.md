@@ -198,6 +198,10 @@ Agreed in principle; each step still gets approved individually.
     6.4 deg, 75% reached (O 0.58 / 5.0, 83%); P and R degrade far targets (57%, 44% reached). Best: Q.
   - Near drift = ~half while reaching (first 1 s), half slow drift while holding. Next: dead band on the base twist
     action + Q's penalty, fine-tune from Q. Stage 2 not done.
+- 2026-11-28 (build agent, Stage 2 round 3): dead band on the base twist (S: 0.05 m/s / 0.1 rad/s, T: 0.08 /
+  0.15), from Q, 4000 it each, ~2.8 GPU-hours. S: near targets 0.58 cm / 4.8 deg, base path 0.060 m per target
+  (goal <= 0.07); far 0.64 cm / 5.6 deg, 79% reached in 1.44 s. Stage 2 done for now (tag stage2-done), summary at
+  the top of BUILD_NOTES. Stage 3 (domain randomization, real base limits) waits for the user's input.
 
 ## Build
 Stage 1 (fixed base, torso + arms). Full write-up for the reader: `docs/BUILD_NOTES.md`.

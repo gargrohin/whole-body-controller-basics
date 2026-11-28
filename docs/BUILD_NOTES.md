@@ -1,5 +1,56 @@
 # Build notes
 
+## Stage 2 result (moving base, hand targets only) — done for now 2026-11-28
+
+**What it does.** Given target poses for both grippers only (no base or footprint command, as from a UMI policy),
+the policy drives the torso, both arms and a planar base (forward, sideways, turning) so that the grippers reach and
+hold the targets or follow them while they move. It drives only when the arms can't reach: for targets within reach
+the base moves 6 cm or less per target. Far targets reach ~1.6 m away and ±60° around the robot.
+
+**Policy:** run S, `logs/rsl_rl/r1pro_hand_pose_fixed_base/2026-11-28_18-32-03_s2S_deadband_0p05_0p1_from_Q_4000/model_11497.pt`. Lineage: Stage 1 run I →
+warm start into Stage 2 run O (5000 iterations) → Q (+2500, near-target base penalty) → S (+4000, dead band on
+the base twist). Task for evaluation and deployment: `R1Pro-HandPose-MobileBase-NearPenalty-Deadband-Eval` (real
+collision shapes, joint-target rate limit).
+
+**Numbers** (held-out targets; hold: 2000 targets, 5 s each, error over the last 1 s; moving: min-jerk paths, peak
+~0.6 m/s; `outputs/r1pro_wbc/eval/stage2/s2S_model_11497_{near,far}.json`):
+
+| | near targets | far targets |
+|---|---|---|
+| hold error, mean / p90 | 0.58 / 0.96 cm, 4.8 / 8.7° | 0.64 / 1.06 cm, 5.6 / 11.3° |
+| reached (both hands within 3 cm and 10°) | 86%, in 1.03 s | 79%, in 1.44 s (p90 2.26 s) |
+| base path per target | 0.060 m | 0.42 m |
+| moving targets, mean | 0.68 cm, 7.8° | 1.02 cm, 11.1° |
+| robot–robot contact steps (hold / moving) | 1 / 1 per million | 3 / 7 per million |
+| steps over a URDF joint speed limit (hold / moving) | 0 / 0 | 2 / 0 |
+
+**Known limits.**
+- **The base model is a placeholder.** Planar joints with velocity actuators, twist limits 0.6 m/s, 0.6 m/s,
+  1.0 rad/s, a 0.2 s first-order lag, and a 0.05 m/s / 0.1 rad/s dead band (`mobile.py`). No wheels, no swerve
+  steering, no acceleration limits; the real R1 Pro values are unknown.
+- **Far-target orientation is the weakest part:** 21% of far targets end with a hand more than 10° off, and moving
+  far targets are tracked at 1.0 cm / 11°.
+- No domain randomization (masses, armature, latency, sensor noise beyond joint noise), so no sim-to-real
+  robustness yet; that is Stage 3 and needs the user's input on real-robot specs.
+
+**Reproduce** (from `r1pro-wbc/`; each step on one GPU, ~1.3–1.5 h):
+```bash
+# Stage 1 policy I: see the Stage 1 summary below. Then:
+mjlab/.venv/bin/python scripts/warm_start_mobile.py <run I>/model_7999.pt \
+  logs/rsl_rl/r1pro_hand_pose_fixed_base/warmstart_mobile_from_r4I/model_0.pt
+outputs/r1pro_wbc/logs/stage2/runs.sh O 0 full        # Stage 2 run O, 5000 iterations
+mjlab/.venv/bin/python scripts/add_critic_input.py <run O>/model_4999.pt \
+  logs/rsl_rl/r1pro_hand_pose_fixed_base/warmstart_s2O_nearflag/model_4999.pt 0.5 0.25
+outputs/r1pro_wbc/logs/stage2/runs_r2.sh Q 0 full     # +2500 iterations
+outputs/r1pro_wbc/logs/stage2/runs_r3.sh S 0 full     # +4000 iterations
+outputs/r1pro_wbc/logs/stage2/eval_run.sh S 0 near    # and: ... S 0 far
+```
+(The launch scripts are local files that wrap `scripts/train.py <task> --env.scene.num-envs 8192 --agent.seed 42
+--agent.max-iterations N --agent.resume True --agent.load-run <previous run> --agent.load-checkpoint <model>`;
+the tasks are `R1Pro-HandPose-MobileBase`, `-NearPenalty`, `-NearPenalty-Deadband`.)
+
+Videos: `outputs/r1pro_wbc/videos/stage2_result_{near,far}_{hold,move}.mp4`.
+
 ## Stage 1 result (fixed base, torso + arms) — done 2026-11-28
 
 **What it does.** Given target poses (position and orientation) for both grippers in the base frame, the
@@ -1108,3 +1159,38 @@ included). Dry runs (5 iterations): no errors, 0.88–0.89 s per iteration.
 |---|---|---|---|---|
 | S | s2S_deadband_0p05_0p1_from_Q_4000 | R1Pro-HandPose-MobileBase-NearPenalty-Deadband | 0.05 m/s, 0.1 rad/s | 0 |
 | T | s2T_deadband_0p08_0p15_from_Q_4000 | R1Pro-HandPose-MobileBase-NearPenalty-WideDeadband | 0.08 m/s, 0.15 rad/s | 1 |
+
+Actual: S 1.27 h, T 1.26 h (≈1.15 s per iteration with two runs at once), plus ~0.3 GPU-hours for dry runs,
+evaluations and videos: ~2.8 GPU-hours (budget ~2.5).
+
+## Results (Stage 2 round 3)
+
+Same evaluation as Stage 2 (held-out targets, 5 s holds, near and far separately; dead band also in the `-Eval`
+tasks):
+
+| checkpoint | targets | hold pos mean/med/p90 (cm) | hold ori mean/med/p90 (deg) | reached (3 cm & 10 deg) | time to reach mean/p90 (s) | base path per target mean/p90 (m) | move pos mean/p90 | move ori mean/p90 | contact steps hold/move | over-limit steps hold/move | joint speed holding |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| s2O_model_4999_far | 1995 | 0.58 / 0.51 / 1.01 | 5.0 / 2.8 / 10.2 | 83% | 1.30 / 1.73 | 0.652 / 0.890 | 0.79 / 1.39 | 9.1 / 16.4 | 4 / 6 per M | 3 / 0 | 0.012 |
+| s2O_model_4999_near | 1999 | 0.58 / 0.51 / 1.01 | 4.9 / 2.8 / 10.1 | 84% | 1.03 / 1.37 | 0.222 / 0.329 | 0.69 / 1.19 | 7.8 / 12.9 | 1 / 1 per M | 9 / 0 | 0.007 |
+| s2Q_model_7498_far | 1997 | 0.63 / 0.55 / 1.10 | 6.4 / 3.6 / 13.9 | 75% | 1.56 / 2.60 | 0.492 / 0.714 | 1.06 / 2.03 | 12.4 / 24.9 | 3 / 6 per M | 2 / 0 | 0.018 |
+| s2Q_model_7498_near | 1997 | 0.57 / 0.50 / 0.98 | 5.3 / 3.2 / 10.7 | 82% | 1.02 / 1.34 | 0.136 / 0.211 | 0.68 / 1.17 | 8.1 / 13.3 | 2 / 3 per M | 0 / 0 | 0.015 |
+| s2S_model_11497_far | 1997 | 0.64 / 0.57 / 1.06 | 5.6 / 3.3 / 11.3 | 79% | 1.44 / 2.26 | 0.420 / 0.649 | 1.02 / 1.94 | 11.1 / 22.3 | 3 / 7 per M | 2 / 0 | 0.014 |
+| s2S_model_11497_near | 1999 | 0.58 / 0.53 / 0.96 | 4.8 / 3.2 / 8.7 | 86% | 1.03 / 1.32 | 0.060 / 0.113 | 0.68 / 1.14 | 7.8 / 11.9 | 1 / 1 per M | 0 / 0 | 0.011 |
+| s2T_model_11497_far | 1986 | 0.62 / 0.55 / 1.05 | 5.9 / 3.4 / 11.6 | 78% | 1.40 / 2.07 | 0.413 / 0.644 | 0.96 / 1.82 | 11.2 / 22.2 | 11 / 6 per M | 66 / 1 | 0.010 |
+| s2T_model_11497_near | 1999 | 0.57 / 0.52 / 0.93 | 4.7 / 3.0 / 8.5 | 86% | 1.02 / 1.32 | 0.051 / 0.105 | 0.67 / 1.12 | 7.7 / 11.7 | 1 / 1 per M | 0 / 0 | 0.009 |
+
+Training (last 100 iterations): S reward 64.8, T 65.1; base speed 0.066 / 0.067 m/s (Q 0.080); action noise
+0.166 / 0.165.
+
+**Findings.**
+- **The dead band fixes the near-target drift:** base path per near target 0.060 m (S) and 0.051 m (T), from 0.136 m
+  (Q) and 0.222 m (O). Near-target hand errors stay at O's level or better: S 0.58 cm / 4.8°, 86% reached.
+- **Far targets stay close to O:** S 0.64 cm / 5.6°, 79% reached in 1.44 s (O: 0.58 / 5.0°, 83%, 1.30 s); T 0.62 /
+  5.9°, 78%. Both drive less for far targets (0.42 m per target vs O's 0.65 m) and reach further with arms and
+  torso instead.
+- **S is safer than T on far targets:** speed-limit steps 2 vs 66 and contact steps 3 vs 11 per million in the
+  far-target hold test. Everything else is within noise of each other.
+- The stopping rule is met by S: near path 0.060 m ≤ 0.07 m, far reach 79% (≈ 80%), hand errors within 0.06 cm and
+  0.6° of O's.
+
+**Stage 2 is done for now with run S** (summary at the top of this file; tag `stage2-done`).
