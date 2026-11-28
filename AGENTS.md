@@ -69,7 +69,8 @@ config, MDP terms), registered as a task with mjlab.
 ## Remote
 - GitHub: `gargrohin/whole-body-controller-basics` (**public**), remote `origin` =
   `git@github-personal:gargrohin/whole-body-controller-basics.git`. First push 2026-11-28 (main + tag `stage1-done`).
-- Commits use the gargrohin noreply identity (set in this repo's git config). Never commit secrets, tokens, S3
+- Commits use the gargrohin noreply identity (set in this repo's git config) and have NO "Co-Authored-By: Claude"
+  line (user, 2026-11-28; history rewritten). Never commit secrets, tokens, S3
   paths or company-internal names; checkpoints, videos and logs stay git-ignored.
 - Policy: MLP 172 → 512 → 256 → 128 → 21 with ELU, an observation normalizer, 100 Hz
   control, about 12.5k iterations.
