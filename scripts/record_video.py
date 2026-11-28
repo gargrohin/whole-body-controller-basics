@@ -35,10 +35,18 @@ def main():
   ap.add_argument("--out", required=True)
   ap.add_argument("--seconds", type=float, default=10.0)
   ap.add_argument("--seed", type=int, default=0)
+  ap.add_argument("--task", default=r1pro_wbc.TASK_HAND_POSE_FIXED_BASE)
+  ap.add_argument("--hold-s", type=float, default=None,
+                  help="hold each target this long (default: the task's 2.5-4 s)")
+  ap.add_argument("--eval-targets", action="store_true", help="use the held-out target bank")
   args = ap.parse_args()
 
-  task = r1pro_wbc.TASK_HAND_POSE_FIXED_BASE
+  task = args.task
   cfg = load_env_cfg(task, play=True)
+  if args.eval_targets:
+    cfg.commands["hand_pose"].bank = "eval"
+  if args.hold_s:
+    cfg.commands["hand_pose"].resampling_time_range = (args.hold_s, args.hold_s)
   cfg.scene.num_envs = 1
   cfg.seed = args.seed
   env = ManagerBasedRlEnv(cfg, device="cuda:0")
