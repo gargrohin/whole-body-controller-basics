@@ -16,6 +16,19 @@ To run that network on the R1 Pro, something must turn "put the left gripper her
 every motor on the robot, including the wheeled base and the torso. That something is the **whole-body controller**.
 We plan to train it with PPO in a physics simulator.
 
+## The build plan, in stages
+
+We don't build the full controller in one go. Each stage adds one piece, so that when something breaks we know which
+piece did it.
+
+| Stage | What moves | What the controller is asked | Status |
+|---|---|---|---|
+| 1 | torso and both arms; the base is bolted in place | put both grippers at target poses near the robot | built and test-trained (the hands still end up far from the targets) |
+| 2 | the base can drive too | the same, with targets anywhere around the robot | planned |
+| 3 | everything | smooth, moving targets like a UMI policy streams, plus the randomization needed for the real robot (Lesson 6) | planned |
+
+Grasping and the real robot come after these. The later stages may change as we learn from the earlier ones.
+
 ## The big picture in 12 ideas (read this first)
 
 No math here. Each idea points to the section with the details, for when you need them.
@@ -423,7 +436,7 @@ searches take different amounts of work from case to case, so the fast copies en
   each other or to the chest). If a box is smaller, the policy may learn motions that collide on the real robot. The
   usual choice is to make shapes slightly bigger, for safety.
 - **Touching objects.** For grasping, the exact shape of the gripper and fingers matters: a box doesn't grip like real
-  fingers. Our first stage doesn't grasp (the fingers are locked), so boxes are fine. A later stage that handles
+  fingers. Stage 1 of our build (see "The build plan" near the top) doesn't grasp (the fingers are locked), so boxes are fine. A later stage that handles
   objects may need more accurate shapes for the gripper, even if the rest of the robot stays simple.
 - **Which pairs can collide.** Skipping pairs that can never touch saves time, but skipping a pair that can touch
   means the simulator lets those parts pass through each other, and the policy may learn to use that. The builder
